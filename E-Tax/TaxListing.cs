@@ -148,7 +148,7 @@ namespace E_Tax
         public static string? ExportBlockReason(int failedInvoices) =>
             failedInvoices > 0
                 ? $"Có {failedInvoices} hóa đơn/trang kết quả chưa lấy đầy đủ dữ liệu (lỗi lấy chi tiết, thiếu thông tin hoặc lỗi trang tìm kiếm). " +
-                  "Bảng kê sẽ thiếu số liệu nên không được xuất. Hãy tìm kiếm lại cho đến khi không còn lỗi."
+                  "Bảng kê sẽ thiếu số liệu nên không được xuất. Hãy bấm Đồng bộ (tick \"Chi tiết dòng hàng hóa\") cho đến khi không còn lỗi."
                 : null;
     }
 }

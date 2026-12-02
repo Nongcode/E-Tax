@@ -18,7 +18,7 @@ namespace E_Tax
     {
         private const string UnknownDate = "unknown-date";
         private const string UnknownSupplier = "khong-ro";
-        private const string CorruptFileKey = "E-Tax.CorruptFile";
+        internal const string CorruptFileKey = "E-Tax.CorruptFile";
 
         private static readonly Regex TaxCodePattern = new(@"^[0-9]+(-[0-9]+)?\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
         private static readonly Regex DataFilePattern = new(@"^(\d{4}-(0[1-9]|1[0-2])|unknown-date)\.json\z", RegexOptions.Compiled | RegexOptions.CultureInvariant);
@@ -247,7 +247,7 @@ namespace E_Tax
             }
         }
 
-        private static bool IsValidTaxCode(string? value) => value != null && TaxCodePattern.IsMatch(value);
+        internal static bool IsValidTaxCode(string? value) => value != null && TaxCodePattern.IsMatch(value);
 
         private string CompanyDir(string ownTaxCode)
         {

@@ -1,0 +1,10 @@
+<!doctype html>
+<html lang="vi"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Chờ khi 429</title>
+<style>body{font:15px/1.6 "Segoe UI",sans-serif;max-width:860px;margin:24px auto;padding:0 16px;color:#1f2937}table{border-collapse:collapse;width:100%}td,th{border:1px solid #d1d5db;padding:6px 8px;text-align:left}.ok{color:#15803d}.wip{color:#b45309}</style></head>
+<body><h1>Chờ khi cổng thuế trả 429</h1>
+<p>Cổng báo "gửi quá nhiều yêu cầu" thì app chờ rồi tự thử lại, thay vì báo lỗi ngay. Một request bị 429 thì các request khác cũng tạm dừng.</p>
+<table><tr><th>Chỗ gọi cổng</th><th>Chờ (không có Retry-After)</th><th>Trạng thái</th></tr>
+<tr><td>Tra cứu danh sách</td><td>5 → 15 → 30 giây</td><td class="ok">Xong, chờ thử cổng thật</td></tr>
+<tr><td>Tải ZIP gốc</td><td>5 → 15 → 30 giây</td><td class="ok">Xong, chờ thử cổng thật</td></tr>
+<tr><td>Chi tiết HĐ (3 song song)</td><td>2 → 5 → 15 giây</td><td class="ok">Xong, chờ thử cổng thật</td></tr></table>
+<p>Có header Retry-After thì theo header, tối đa 60 giây.</p></body></html>

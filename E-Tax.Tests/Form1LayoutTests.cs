@@ -29,6 +29,7 @@ namespace E_Tax.Tests
             { "btnGopPdf", "Click", "btnGopPdf_Click" },
             { "btnXemHD", "Click", "btnXemHD_Click" },
             { "btnLeftSearch", "Click", "btnLeftSearch_Click" },
+            { "btnDongBo", "Click", "btnDongBo_Click" },
             { "btnExportChiTiet", "Click", "btnExportChiTiet_Click" },
             { "btnExportDS", "Click", "btnExportDS_Click" },
             { "btnExportBangKeMua", "Click", "btnExportBangKeMua_Click" },
@@ -63,7 +64,7 @@ namespace E_Tax.Tests
         // Ribbon (Phương án 3): nhóm → các lệnh theo thứ tự hiển thị
         public static readonly TheoryData<string, string, string[]> RibbonGroups = new()
         {
-            { "grpTraCuu", "Tra cứu", new[] { "btnLeftSearch" } },
+            { "grpTraCuu", "Tra cứu", new[] { "btnLeftSearch", "btnDongBo" } },
             { "grpHoaDon", "Hóa đơn", new[] { "btnXemHD", "btnCnKoPdf", "btnGopPdf", "btnTaiHDGoc" } },
             { "grpXuat", "Xuất Excel", new[] { "btnExportDS", "btnExportChiTiet", "btnExportBangKeMua", "btnExportBangKeBan" } },
             { "grpKeKhai", "Kê khai", new[] { "btnKeKhai", "btnKhoHoaDon" } },
@@ -100,10 +101,24 @@ namespace E_Tax.Tests
         [Fact]
         public void BigRibbonButtons_HaveIconAboveText()
         {
-            var bad = OnForm(f => new[] { "btnLeftSearch", "btnXemHD", "btnExportDS", "btnKeKhai", "btnKhoHoaDon", "btnKiemTraNCC" }
+            var bad = OnForm(f => new[] { "btnXemHD", "btnExportDS", "btnKeKhai", "btnKhoHoaDon", "btnKiemTraNCC" }
                 .Where(n => Field(f, n) is not Button b || b.Image == null || b.TextImageRelation != TextImageRelation.ImageAboveText)
                 .ToList());
             Assert.Empty(bad);
+        }
+
+        // Tìm kiếm + Đồng bộ: hai nút vừa (icon bên trái) xếp chồng trong nhóm Tra cứu để ribbon vẫn vừa 1280px
+        [Fact]
+        public void RibbonSearchAndSync_AreStackedWithIcons()
+        {
+            var (bad, parents) = OnForm(f =>
+            {
+                var names = new[] { "btnLeftSearch", "btnDongBo" };
+                var wrong = names.Where(n => Field(f, n) is not Button b || b.Image == null || b.TextImageRelation != TextImageRelation.ImageBeforeText).ToList();
+                return (wrong, names.Select(n => ((Control)Field(f, n)).Parent).Distinct().Count());
+            });
+            Assert.Empty(bad);
+            Assert.Equal(1, parents);
         }
 
         // Lệnh phụ: nút nhỏ icon bên trái, xếp chồng 3 hàng như Office để ribbon vừa cửa sổ 1280px

@@ -39,11 +39,11 @@ namespace E_Tax
         /// <summary>Control nghiệp vụ do bố cục sắp chỗ (bảng nằm trong tabControlMain nên không cần liệt kê).</summary>
         private Control[] PlacedControls => new Control[]
         {
-            cbPeriodKind, cbPeriodNumber, nudPeriodYear, dtpFromDate, dtpToDate, rbSold, rbBought, rbAllInvoices, btnLeftSearch,
+            cbPeriodKind, cbPeriodNumber, nudPeriodYear, dtpFromDate, dtpToDate, rbSold, rbBought, rbAllInvoices, btnLeftSearch, btnDongBo,
             btnXemHD, btnCnKoPdf, btnGopPdf, btnTaiHDGoc, btnExportDS, btnExportChiTiet, btnExportBangKeMua, btnExportBangKeBan,
             btnKeKhai, btnKhoHoaDon, btnKiemTraNCC, txtKtraMaDoanhNghiep, btnKtraDNMuaLe,
             txtLocSoHD, txtLocNCC, cboLocLoai, chkChiCoGhiChu, btnRightSearch, txtGhiChu, btnMoGhiChu,
-            tabControlMain, _tabStrip!, lblDownloadStatus, downloadProgressBar, lblStatusMessage
+            tabControlMain, _tabStrip!, _syncNotice, lblDownloadStatus, downloadProgressBar, lblStatusMessage
         };
 
         private void SetCommandText(Button button, string text)
@@ -164,6 +164,7 @@ namespace E_Tax
             }
             for (int i = tops.Length - 1; i >= 0; i--) panelSearch.Controls.Add(tops[i]);
             if (left != null) panelSearch.Controls.Add(left);  // Left, cao hết vùng làm việc
+            panelSearch.Controls.Add(_syncNotice);             // Bottom, trên dòng tiến độ: mốc đồng bộ / đoạn chưa đồng bộ
             panelSearch.Controls.Add(lblDownloadStatus);       // Bottom
             panelSearch.Controls.Add(downloadProgressBar);     // Bottom, sát đáy
             _layoutParts.AddRange(tops);
@@ -221,9 +222,15 @@ namespace E_Tax
             Primary(btnLeftSearch, "search", "Tìm kiếm");
             btnLeftSearch.Margin = new Padding(6, FieldTop, 0, 0);
             flow.Controls.Add(btnLeftSearch);
-            Outline(btnKhoHoaDon, "box", "Kho hóa đơn");
-            Outline(btnKeKhai, "calc", "Lập tờ khai");
-            btnKhoHoaDon.Margin = btnKeKhai.Margin = new Padding(8, FieldTop, 0, 0);
+            flow.Controls.Add(SyncButton());
+            // Chữ ngắn để thanh tìm kiếm (kèm Tìm kiếm + Đồng bộ) vừa một hàng ở 1280px; tên đầy đủ ở tooltip
+            Outline(btnKhoHoaDon, "box", "Kho HĐ");
+            Outline(btnKeKhai, "calc", "Tờ khai");
+            _ribbonTips.SetToolTip(btnKhoHoaDon, "Kho hóa đơn");
+            _ribbonTips.SetToolTip(btnKeKhai, "Lập tờ khai");
+            btnKhoHoaDon.Margin = btnKeKhai.Margin = new Padding(6, FieldTop, 0, 0);
+            flow.Padding = new Padding(flow.Padding.Left, flow.Padding.Top, 0, flow.Padding.Bottom);
+            right.Padding = new Padding(0, right.Padding.Top, 10, 0);
             right.Controls.Add(btnKhoHoaDon);
             right.Controls.Add(btnKeKhai);
 
@@ -289,7 +296,9 @@ namespace E_Tax
                 (btnExportDS, "sheet", "Danh sách hóa đơn"), (btnExportChiTiet, "list", "Chi tiết hàng hóa"),
                 (btnExportBangKeMua, "file", "Bảng kê mua vào"), (btnExportBangKeBan, "file", "Bảng kê bán ra"));
             var pdf = MenuOpener("Pdf", "print", "PDF", (btnCnKoPdf, "print", "In PDF"), (btnGopPdf, "layers", "Gộp PDF"));
-            foreach (var b in new[] { opener, btnLeftSearch, excel, pdf }) { b.Margin = new Padding(8, 10, 0, 0); right.Controls.Add(b); }
+            Outline(btnDongBo, "refresh", "Đồng bộ");
+            _ribbonTips.SetToolTip(btnDongBo, SyncTip);
+            foreach (var b in new[] { opener, btnLeftSearch, btnDongBo, excel, pdf }) { b.Margin = new Padding(8, 10, 0, 0); right.Controls.Add(b); }
 
             var kpis = BuildKpiCards();
             _filterPopup = BuildFilterPopup(withSearch: true, withNotes: true);
@@ -349,7 +358,7 @@ namespace E_Tax
                 TextRenderer.DrawText(g, "E-Tax", brandFont, new Point(44, (bar.Height - brand.Height) / 2), UiTheme.OnPrimary, TextFormatFlags.NoPadding);
                 var sub = TextRenderer.MeasureText(g, "Tra cứu hóa đơn điện tử", UiTheme.BaseFont, Size.Empty, TextFormatFlags.NoPadding);
                 TextRenderer.DrawText(g, "·  Tra cứu hóa đơn điện tử", UiTheme.BaseFont, new Point(44 + brand.Width + 10, (bar.Height - sub.Height) / 2 + 1), UiTheme.OnPrimaryMuted, TextFormatFlags.NoPadding);
-                string user = (lblStatusUser.Text ?? "").Replace("👤", "").Trim();
+                string user = AppBarAccountText();
                 if (user.Length > 0)
                 {
                     var size = TextRenderer.MeasureText(g, user, UiTheme.BoldFont, Size.Empty, TextFormatFlags.NoPadding);
@@ -371,11 +380,14 @@ namespace E_Tax
             var header = HeaderBar("compactHeader", out var flow, out var right);
             flow.Controls.AddRange(SearchFields());
             Primary(btnLeftSearch, "search", "Tìm kiếm");
-            btnLeftSearch.Margin = new Padding(6, FieldTop, 0, 0);
+            btnLeftSearch.Margin = new Padding(4, FieldTop, 0, 0);
             flow.Controls.Add(btnLeftSearch);
+            // Bớt lề để Tìm kiếm vẫn cùng hàng với ô ngày/loại HĐ ở 1280px kể cả khi số tiền tới hàng chục tỷ
+            flow.Padding = new Padding(flow.Padding.Left, flow.Padding.Top, 0, flow.Padding.Bottom);
+            right.Padding = new Padding(0, right.Padding.Top, 12, 0);
             foreach (var (key, title) in new[] { ("Sold", "Bán ra"), ("Bought", "Mua vào"), ("Attention", "Cần chú ý") })
             {
-                var box = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Margin = new Padding(18, 4, 0, 0), BackColor = UiTheme.Surface };
+                var box = new FlowLayoutPanel { FlowDirection = FlowDirection.TopDown, WrapContents = false, AutoSize = true, Margin = new Padding(8, 4, 0, 0), BackColor = UiTheme.Surface };
                 box.Controls.Add(new Label { Text = title, AutoSize = true, Font = UiTheme.SmallFont, ForeColor = UiTheme.MutedText, Margin = Padding.Empty });
                 var v = new Label { Name = "kpiValue_" + key, AutoSize = true, Font = new Font("Segoe UI", 10.5F, FontStyle.Bold), ForeColor = UiTheme.Text, Margin = new Padding(0, 2, 0, 0) };
                 box.Controls.Add(v);
@@ -387,8 +399,10 @@ namespace E_Tax
             toolbar.BackColor = tools.BackColor = UiTheme.FilterBack;
             tools.Controls.AddRange(new Control[]
             {
+                // Đồng bộ đầu thanh công cụ để hàng tìm kiếm không xuống dòng ở 1280px
+                SyncTool(), Separator(),
                 Tool(btnXemHD, "eye", "Xem"), Tool(btnCnKoPdf, "print", "In PDF"), Tool(btnGopPdf, "layers", "Gộp PDF"), Tool(btnTaiHDGoc, "download", "Tải gốc"), Separator(),
-                Tool(btnExportDS, "sheet", "Danh sách"), Tool(btnExportChiTiet, "list", "Chi tiết"), Tool(btnExportBangKeMua, "file", "Bảng kê mua"), Tool(btnExportBangKeBan, "file", "Bảng kê bán"), Separator(),
+                Tool(btnExportDS, "sheet", "Danh sách"), Tool(btnExportChiTiet, "list", "Chi tiết"), BangKeMenuTool(), Separator(),
                 Tool(btnKiemTraNCC, "shield", "Kiểm tra NCC"), Tool(btnKeKhai, "calc", "Tờ khai"), Tool(btnKhoHoaDon, "box", "Kho HĐ")
             });
             var opener = FilterOpener("Lọc kết quả");
@@ -398,6 +412,8 @@ namespace E_Tax
             toolbar.Controls.Add(openerHost);
             _filterPopup = BuildFilterPopup(withSearch: false, withNotes: true);
             _fitLayout = () => { FitWrap(header, flow, 72); FitWrap(toolbar, tools, 42); };
+            // Số tiền dài hơn làm khối số liệu rộng ra: tính lại để nút xuống dòng vẫn hiện (không bị che)
+            right.SizeChanged += (_, _) => _fitLayout?.Invoke();
             return new Control[] { header, toolbar };
         }
 
@@ -724,6 +740,37 @@ namespace E_Tax
             b.Padding = new Padding(10, 0, 12, 0);
         }
 
+        private const string SyncTip = "Lấy hóa đơn từ cổng thuế về máy theo kỳ và loại đã chọn (Tìm kiếm chỉ đọc dữ liệu trong máy)";
+
+        /// <summary>Nút "Đồng bộ" viền, cạnh nút Tìm kiếm (kiểu Chuẩn, Gọn).</summary>
+        private Button SyncButton()
+        {
+            Outline(btnDongBo, "refresh", "Đồng bộ");
+            btnDongBo.Margin = new Padding(6, FieldTop, 0, 0);
+            _ribbonTips.SetToolTip(btnDongBo, SyncTip);
+            return btnDongBo;
+        }
+
+        /// <summary>Nút "Đồng bộ" kiểu nút thanh công cụ (Gọn).</summary>
+        private Button SyncTool()
+        {
+            Tool(btnDongBo, "refresh", "Đồng bộ");
+            _ribbonTips.SetToolTip(btnDongBo, SyncTip);
+            return btnDongBo;
+        }
+
+        /// <summary>
+        /// "Bảng kê ▾" (mua vào / bán ra) kiểu nút thanh công cụ (Gọn): cùng MenuOpener("BangKe") với kiểu Chuẩn.
+        /// Mỗi lúc chỉ dựng một kiểu (ApplyLayout hủy khung và menu cũ) nên tên menu không trùng.
+        /// </summary>
+        private Button BangKeMenuTool()
+        {
+            var opener = MenuOpener("BangKe", "file", "Bảng kê", (btnExportBangKeMua, "file", "Bảng kê mua vào"), (btnExportBangKeBan, "file", "Bảng kê bán ra"));
+            Tool(opener, "file", "Bảng kê  ▾");
+            _commandText.Remove(opener);
+            return opener;
+        }
+
         /// <summary>Nút mở popup lọc; chữ kèm số điều kiện đang bật.</summary>
         private Button FilterOpener(string text)
         {
@@ -765,7 +812,7 @@ namespace E_Tax
 
             if (withSearch)
             {
-                Section("Điều kiện tìm trên cổng thuế");
+                Section("Kỳ và loại hóa đơn");
                 var f = SearchFields();
                 body.Controls.Add(Line(f[0]));
                 body.Controls.Add(Line(f[1], f[2]));

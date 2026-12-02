@@ -179,7 +179,7 @@ namespace E_Tax
         /// Dòng hàng được dựng theo đúng thứ tự danh sách để STT ổn định. Phải được gọi từ UI thread.
         /// </summary>
         /// <returns>Số hóa đơn không lấy được chi tiết.</returns>
-        public async Task<int> PopulateDetailGridAsync(List<SearchResult> invoiceHeaders, CancellationToken ct = default, Action<int>? onProgress = null)
+        public async Task<int> PopulateDetailGridAsync(List<SearchResult> invoiceHeaders, CancellationToken ct = default, Action<int>? onProgress = null, bool allowPortal = true)
         {
             _dgvDetails.DataSource = null;
             _dgvMua.DataSource = null;
@@ -213,7 +213,7 @@ namespace E_Tax
                     _progressBar.Value = Math.Min(done, _progressBar.Maximum);
                     _statusLabel.Text = $"Đang tải chi tiết HĐ ({done}/{total})...";
                     onProgress?.Invoke(done);
-                }, ct);
+                }, ct, allowPortal);
                 // PrefetchAsync trả null cho HĐ bị hủy: không dựng/gán dữ liệu thiếu
                 ct.ThrowIfCancellationRequested();
             }

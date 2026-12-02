@@ -134,6 +134,21 @@ namespace E_Tax
             panelLogin.ResumeLayout(true);
         }
 
+        /// <summary>
+        /// Hết hạn dùng thử: chỉ hiện thẻ với khối kích hoạt, chưa vào màn chính. Các ô đăng nhập cổng thuế trên thẻ không còn dùng
+        /// (đăng nhập cổng là popup riêng khi cần gọi cổng) nên ẩn đi; control Designer vẫn giữ nguyên.
+        /// </summary>
+        private void ShowActivationScreen()
+        {
+            panelSearch.Visible = false;
+            panelLogin.Visible = true;
+            if (_loginBody != null)
+                foreach (Control c in _loginBody.Controls)
+                    if (c != panelActivation) c.Visible = false;
+            lblLoginSubtitle.Text = "Kích hoạt bản quyền để tiếp tục sử dụng E-Tax";
+            CenterLoginPanel();
+        }
+
         /// <summary>Chiều cao thẻ đăng nhập theo nội dung hiện có (khối kích hoạt ẩn/hiện).</summary>
         private int LoginCardHeight() =>
             (_loginHeader?.Height ?? 0) + (_loginBody?.GetPreferredSize(new Size(LoginCardWidth, 0)).Height ?? 0) + 2;

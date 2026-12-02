@@ -101,6 +101,34 @@ namespace E_Tax.Tests
             Assert.Equal(3, handler.RequestCount);
         }
 
+        // 429 có Retry-After: chờ đúng thời gian cổng yêu cầu và dừng cả cổng chung (các HĐ song song khác cũng chờ)
+        [Fact]
+        public async Task On429_HonoursRetryAfter_AndPausesSharedGate()
+        {
+            var handler = new FakeHttpHandler((_, n) =>
+            {
+                if (n > 1) return FakeHttpHandler.Json(FakeHttpHandler.DetailJson(1));
+                var r = FakeHttpHandler.Json("{}", (HttpStatusCode)429);
+                r.Headers.RetryAfter = new System.Net.Http.Headers.RetryConditionHeaderValue(TimeSpan.FromSeconds(1));
+                return r;
+            });
+            var gate = new RateLimitGate();
+            var service = new InvoiceDetailService(new HttpClient(handler) { BaseAddress = new Uri(GdtApi.BaseUrl) },
+                () => "test-token", _ => { }, NoDelay, gate);
+
+            var sw = System.Diagnostics.Stopwatch.StartNew();
+            var fetch = service.GetDetailPagesAsync(Invoice("a"));
+            await Task.Delay(300);
+            var other = System.Diagnostics.Stopwatch.StartNew();
+            await gate.WaitAsync(CancellationToken.None);
+            var otherWaited = other.ElapsedMilliseconds;
+            var pages = await fetch;
+
+            Assert.NotNull(pages);
+            Assert.True(sw.ElapsedMilliseconds >= 900, $"chỉ chờ {sw.ElapsedMilliseconds}ms");
+            Assert.True(otherWaited >= 400, $"request khác chỉ chờ {otherWaited}ms");
+        }
+
         [Fact]
         public async Task Concurrency_NeverExceedsLimit()
         {
@@ -261,6 +289,188 @@ namespace E_Tax.Tests
 
             Assert.NotNull(pages);
             Assert.Single(pages!);
+        }
+
+        private sealed class DiskFixture : IDisposable
+        {
+            public string Dir = Path.Combine(Path.GetTempPath(), "etax-svc-" + Guid.NewGuid());
+            public DetailStore Store;
+            public DiskFixture() { Store = new DetailStore(Dir); }
+            public void Dispose() { if (Directory.Exists(Dir)) Directory.Delete(Dir, true); }
+        }
+
+        private static InvoiceDetailService CreateDiskService(FakeHttpHandler handler, DetailStore store, List<string>? log = null, string? own = "0101234567") =>
+            new InvoiceDetailService(
+                new HttpClient(handler) { BaseAddress = new Uri(GdtApi.BaseUrl) },
+                () => "test-token",
+                m => log?.Add(m),
+                NoDelay,
+                null,
+                store,
+                () => own);
+
+        [Fact]
+        public async Task AllowPortalFalse_SendsNoRequest_NoErrorLog()
+        {
+            using var fx = new DiskFixture();
+            var log = new List<string>();
+            var handler = new FakeHttpHandler((_, _) => FakeHttpHandler.Json(FakeHttpHandler.DetailJson(1)));
+            var service = CreateDiskService(handler, fx.Store, log);
+
+            var pages = await service.GetDetailPagesAsync(Invoice("a"), default, allowPortal: false);
+            var prefetched = await service.PrefetchAsync(new[] { Invoice("a") }, null, default, allowPortal: false);
+
+            Assert.Null(pages);
+            Assert.Null(prefetched[0]);
+            Assert.Equal(0, handler.RequestCount);
+            Assert.Empty(log);
+        }
+
+        [Fact]
+        public async Task DiskHit_SendsNoRequest()
+        {
+            using var fx = new DiskFixture();
+            fx.Store.Save("0101234567", Invoice("a"), new[] { FakeHttpHandler.DetailJson(2) });
+            var handler = new FakeHttpHandler((_, _) => FakeHttpHandler.Json(FakeHttpHandler.DetailJson(1)));
+            var service = CreateDiskService(handler, fx.Store);
+
+            var pages = await service.GetDetailPagesAsync(Invoice("a"));
+            var offline = await service.GetDetailPagesAsync(Invoice("a"), default, allowPortal: false);
+
+            Assert.NotNull(pages);
+            Assert.Equal(FakeHttpHandler.DetailJson(2), Assert.Single(pages!));
+            Assert.NotNull(offline);
+            Assert.Equal(0, handler.RequestCount);
+        }
+
+        [Fact]
+        public async Task CompleteFetch_SavedToDisk_NewServiceReadsWithoutRequest()
+        {
+            using var fx = new DiskFixture();
+            var handler = new FakeHttpHandler((req, _) =>
+                FakeHttpHandler.Json(FakeHttpHandler.DetailJson(req.RequestUri!.Query.Contains("page=0") ? 50 : 3)));
+            var service = CreateDiskService(handler, fx.Store);
+
+            var pages = await service.GetDetailPagesAsync(Invoice("a"));
+
+            Assert.Equal(2, pages!.Count);
+            Assert.True(fx.Store.TryGet("0101234567", Invoice("a"), out var onDisk));
+            Assert.Equal(pages, onDisk);
+
+            var handler2 = new FakeHttpHandler((_, _) => FakeHttpHandler.Json(FakeHttpHandler.DetailJson(1)));
+            var again = await CreateDiskService(handler2, fx.Store).GetDetailPagesAsync(Invoice("a"));
+            Assert.Equal(pages, again);
+            Assert.Equal(0, handler2.RequestCount);
+        }
+
+        [Fact]
+        public async Task IncompleteFetch_NotSavedToDisk()
+        {
+            using var fx = new DiskFixture();
+            var handler = new FakeHttpHandler((req, _) => req.RequestUri!.Query.Contains("page=0")
+                ? FakeHttpHandler.Json(FakeHttpHandler.DetailJson(50))
+                : FakeHttpHandler.Json("{\"message\":\"Unauthorized\"}", HttpStatusCode.Unauthorized));
+            var service = CreateDiskService(handler, fx.Store);
+
+            var pages = await service.GetDetailPagesAsync(Invoice("a"));
+
+            Assert.Null(pages);
+            Assert.False(fx.Store.Has("0101234567", Invoice("a")));
+        }
+
+        [Fact]
+        public async Task DiskSaveFailure_LogsWarning_StillReturnsPages()
+        {
+            using var fx = new DiskFixture();
+            // Thư mục details bị chiếm bởi một file nên không ghi được
+            Directory.CreateDirectory(Path.Combine(fx.Dir, "0101234567"));
+            File.WriteAllText(Path.Combine(fx.Dir, "0101234567", "details"), "x");
+            var log = new List<string>();
+            var handler = new FakeHttpHandler((_, _) => FakeHttpHandler.Json(FakeHttpHandler.DetailJson(1)));
+            var service = CreateDiskService(handler, fx.Store, log);
+
+            var pages = await service.GetDetailPagesAsync(Invoice("a"));
+
+            Assert.NotNull(pages);
+            Assert.Contains(log, m => m.StartsWith("⚠️"));
+        }
+
+        [Fact]
+        public async Task NoOwnTaxCode_UsesPortalOnly_NothingSaved()
+        {
+            using var fx = new DiskFixture();
+            var handler = new FakeHttpHandler((_, _) => FakeHttpHandler.Json(FakeHttpHandler.DetailJson(1)));
+            var service = CreateDiskService(handler, fx.Store, own: null);
+
+            Assert.NotNull(await service.GetDetailPagesAsync(Invoice("a")));
+            Assert.Equal(1, handler.RequestCount);
+            Assert.False(Directory.Exists(Path.Combine(fx.Dir, "0101234567")));
+        }
+
+        // Đồng bộ không tick "Chỉ lấy HĐ chưa có": lấy lại từ cổng dù RAM/đĩa đã có, lưu đè bản mới
+        [Fact]
+        public async Task ForceRefresh_SkipsMemoryAndDisk_SavesNewPages()
+        {
+            using var fx = new DiskFixture();
+            fx.Store.Save("0101234567", Invoice("a"), new[] { FakeHttpHandler.DetailJson(2) });
+            var handler = new FakeHttpHandler((_, _) => FakeHttpHandler.Json(FakeHttpHandler.DetailJson(3)));
+            var service = CreateDiskService(handler, fx.Store);
+            await service.GetDetailPagesAsync(Invoice("a")); // vào RAM từ đĩa
+
+            var fresh = await service.GetDetailPagesAsync(Invoice("a"), default, allowPortal: true, forceRefresh: true);
+            var prefetched = await service.PrefetchAsync(new[] { Invoice("a") }, null, default, allowPortal: true, forceRefresh: true);
+
+            Assert.Equal(FakeHttpHandler.DetailJson(3), Assert.Single(fresh!));
+            Assert.NotNull(prefetched[0]);
+            Assert.Equal(2, handler.RequestCount);
+            Assert.True(fx.Store.TryGet("0101234567", Invoice("a"), out var onDisk));
+            Assert.Equal(FakeHttpHandler.DetailJson(3), Assert.Single(onDisk));
+        }
+
+        // Chủ dữ liệu ghi rõ (MST phiên cổng) thắng MST đang xem; NoOwner = không đọc/ghi đĩa
+        [Fact]
+        public async Task ExplicitOwner_OverridesDelegate_NoOwnerSkipsDisk()
+        {
+            using var fx = new DiskFixture();
+            var handler = new FakeHttpHandler((_, _) => FakeHttpHandler.Json(FakeHttpHandler.DetailJson(1)));
+            var service = CreateDiskService(handler, fx.Store, own: "0101234567");
+
+            await service.GetDetailPagesAsync(Invoice("a", 1), default, ownerTaxCode: "0312345678");
+            await service.PrefetchAsync(new[] { Invoice("b", 2) }, null, default, ownerTaxCode: "0312345678");
+            await service.GetDetailPagesAsync(Invoice("c", 3), default, ownerTaxCode: InvoiceDetailService.NoOwner);
+
+            Assert.True(fx.Store.Has("0312345678", Invoice("a", 1)));
+            Assert.True(fx.Store.Has("0312345678", Invoice("b", 2)));
+            Assert.False(Directory.Exists(Path.Combine(fx.Dir, "0101234567")));
+            Assert.Equal(3, handler.RequestCount);
+        }
+
+        [Fact]
+        public async Task Prefetch_SavesAllCompleteResults_ToDisk()
+        {
+            using var fx = new DiskFixture();
+            var handler = new FakeHttpHandler((_, _) => FakeHttpHandler.Json(FakeHttpHandler.DetailJson(1)));
+            var service = CreateDiskService(handler, fx.Store);
+
+            await service.PrefetchAsync(Enumerable.Range(1, 5).Select(i => Invoice("p" + i, i)).ToList());
+
+            var again = CreateDiskService(new FakeHttpHandler((_, _) => FakeHttpHandler.Json("{}")), fx.Store);
+            Assert.Equal(0, again.CountMissing(Enumerable.Range(1, 5).Select(i => Invoice("p" + i, i))));
+        }
+
+        [Fact]
+        public async Task CountMissing_CountsOnlyKeyedInvoicesNotInMemoryOrDisk()
+        {
+            using var fx = new DiskFixture();
+            fx.Store.Save("0101234567", Invoice("a", 1), new[] { FakeHttpHandler.DetailJson(1) });
+            var handler = new FakeHttpHandler((_, _) => FakeHttpHandler.Json(FakeHttpHandler.DetailJson(1)));
+            var service = CreateDiskService(handler, fx.Store);
+            await service.GetDetailPagesAsync(Invoice("b", 2)); // vào RAM + đĩa
+
+            var list = new[] { Invoice("a", 1), Invoice("b", 2), Invoice("c", 3), new SearchResult { Id = "nokey" } };
+
+            Assert.Equal(1, service.CountMissing(list));
+            Assert.Equal(1, handler.RequestCount); // CountMissing không gọi cổng
         }
 
         private static void InterlockedMax(ref int target, int value)

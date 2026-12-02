@@ -30,13 +30,17 @@ namespace E_Tax
         private readonly DetailGridManager _detailGridManager;
         private readonly UserPreferences _prefs = new UserPreferences(UserPreferences.DefaultPath);
         private readonly SessionStore _savedSession = new SessionStore(SessionStore.DefaultPath);
-        /// <summary>Lần tìm kiếm gần nhất bị cổng trả 401.</summary>
-        private bool _sessionRejected;
+        /// <summary>Cổng thuế đã trả 401 cho phiên hiện tại (đặt từ luồng request qua UnauthorizedWatchHandler).</summary>
+        private volatile bool _sessionRejected;
         private readonly NotesStore _notes = new NotesStore(NotesStore.DefaultPath, Path.Combine(Application.StartupPath, "notes.json"));
 
         private readonly LocalInvoiceStore _store = new LocalInvoiceStore(LocalInvoiceStore.DefaultRoot);
+        /// <summary>Trang JSON chi tiết HĐ đã lấy đủ, cùng thư mục MST với kho hóa đơn.</summary>
+        private readonly DetailStore _detailStore;
+        /// <summary>Mốc đồng bộ (đoạn ngày đã lấy đủ danh sách) theo MST + loại HĐ.</summary>
+        private readonly SyncLedger _syncLedger;
         private readonly DownloadJobStore _jobStore = new DownloadJobStore(DownloadJobStore.DefaultDirectory);
-        /// <summary>MST doanh nghiệp = tên đăng nhập của phiên hiện tại nếu là MST hợp lệ; null thì không đối chiếu bên mua/bán và không ghi kho.</summary>
+        /// <summary>MST doanh nghiệp đang xem (chọn ở thanh trạng thái); null khi máy chưa có dữ liệu và chưa đăng nhập cổng thuế.</summary>
         private string? _currentTaxCode;
         /// <summary>Các tác vụ ghi kho đang chạy nền (chỉ truy cập từ luồng UI); kho chỉ được mở sau khi chúng xong.</summary>
         private readonly List<Task> _storeTasks = new List<Task>();
@@ -85,12 +89,15 @@ namespace E_Tax
                 UseCookies = true,
                 AllowAutoRedirect = true
             };
-            client = new HttpClient(handler)
+            // 401 ở bất kỳ request nào (danh sách, chi tiết, tải ZIP) = phiên cổng bị từ chối: dừng luồng đang chạy
+            client = new HttpClient(new UnauthorizedWatchHandler(handler, OnPortalUnauthorized))
             {
                 BaseAddress = new Uri(GdtApi.BaseUrl)
             };
 
-            _detailService = new InvoiceDetailService(client, () => jwtToken, AppendLog);
+            _detailStore = new DetailStore(_store.Root);
+            _syncLedger = new SyncLedger(_store.Root);
+            _detailService = new InvoiceDetailService(client, () => jwtToken, AppendLog, store: _detailStore, ownTaxCode: () => _currentTaxCode);
             _detailGridManager = new DetailGridManager(
                 _detailService,
                 dgvDetails,
@@ -122,6 +129,7 @@ namespace E_Tax
             Shown += (_, _) => CenterLoginPanel();
             FormClosing += (_, _) => SaveWindowBounds();
             CaptureColumnDefaults();
+            InitSyncUi();
         }
 
         protected override void Dispose(bool disposing)
@@ -140,7 +148,7 @@ namespace E_Tax
             Logger.Write(message);
         }
 
-        private async void Form1_Load(object sender, EventArgs e)
+        private void Form1_Load(object sender, EventArgs e)
         {
             CheckForLicense();
             _notes.Load();
@@ -168,18 +176,19 @@ namespace E_Tax
                 txtMachineId.Text = MachineId.Get();
                 panelActivation.Visible = true;
                 SetLoginInputsEnabled(false);
+                ShowActivationScreen();
                 return;
             }
 #endif
             _ = CheckForUpdateAsync();
             _ = RunAutoBackupAsync();
-            if (TryRestoreSession()) return;
-            await LoadCaptchaAsync();
+            // Hết hạn dùng thử: ở lại khối kích hoạt, chưa vào màn chính
+            if (!panelActivation.Visible) EnterMainScreen();
         }
 
         /// <summary>
-        /// Vào thẳng màn hình tìm kiếm nếu có phiên "Duy trì đăng nhập" còn hạn. Không gọi cổng thuế:
-        /// token bị cổng thu hồi sớm sẽ lộ ra ở lần tra cứu đầu (401) và phiên lưu bị xóa.
+        /// Khôi phục phiên cổng thuế "Duy trì đăng nhập" còn hạn (không đổi màn hình). Không gọi cổng thuế:
+        /// token bị cổng thu hồi sớm sẽ lộ ra ở lần gọi cổng đầu (401), lúc đó phiên lưu bị xóa.
         /// </summary>
         private bool TryRestoreSession()
         {
@@ -188,21 +197,21 @@ namespace E_Tax
             if (saved == null) return false;
             ClearStoredSession();
             ApplySessionToken(saved.Token);
-            EnterSearchScreen(saved.Username);
+            SetPortalSession(saved.Username);
             chkKeepLogin.Checked = true;
-            AppendLog($"ℹ️ Khôi phục phiên đăng nhập đã lưu, hết hạn lúc {saved.ExpiresUtc.ToLocalTime():HH:mm dd/MM/yyyy}.");
-            ShowStatusMessage($"Đã khôi phục phiên đăng nhập (hết hạn {saved.ExpiresUtc.ToLocalTime():HH:mm dd/MM}).", Color.SeaGreen, 6000);
+            AppendLog($"ℹ️ Khôi phục phiên cổng thuế đã lưu, hết hạn lúc {saved.ExpiresUtc.ToLocalTime():HH:mm dd/MM/yyyy}.");
+            ShowStatusMessage($"Đã khôi phục phiên cổng thuế (hết hạn {saved.ExpiresUtc.ToLocalTime():HH:mm dd/MM}).", Color.SeaGreen, 6000);
             return true;
         }
 
-        /// <summary>Lưu hoặc xóa phiên theo ô "Duy trì đăng nhập". Lỗi ghi không làm hỏng đăng nhập.</summary>
-        private void RememberSession(string username)
+        /// <summary>Lưu hoặc xóa phiên theo lựa chọn "Duy trì đăng nhập". Lỗi ghi không làm hỏng đăng nhập.</summary>
+        private void RememberSession(string username, bool keepLogin)
         {
             var expires = JwtExpiry.ReadUtc(jwtToken);
             AppendLog(expires is DateTime e
                 ? $"ℹ️ Phiên đăng nhập hết hạn lúc {e.ToLocalTime():HH:mm dd/MM/yyyy}."
                 : "ℹ️ Token đăng nhập không có thời hạn (exp).");
-            if (!chkKeepLogin.Checked)
+            if (!keepLogin)
             {
                 _savedSession.Clear();
                 return;
@@ -225,24 +234,20 @@ namespace E_Tax
                 MessageBox.Show(this, "Đang có tác vụ chạy, hãy chờ xong rồi đăng xuất.", "Đăng xuất", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            _ = LogoutAsync();
+            LogoutPortal();
+            ShowStatusMessage("Đã đăng xuất cổng thuế. Dữ liệu trong máy vẫn tra cứu được.", Color.SeaGreen, 5000);
         }
 
-        /// <summary>Bỏ phiên hiện tại và phiên đã lưu, quay về màn hình đăng nhập.</summary>
-        private async Task LogoutAsync()
+        /// <summary>Chỉ bỏ phiên cổng thuế (token + phiên đã lưu); vẫn ở màn chính, dữ liệu trong máy vẫn dùng được.</summary>
+        private void LogoutPortal()
         {
             _savedSession.Clear();
             ClearStoredSession();
-            ClearSearchData();
-            _currentTaxCode = null;
+            _portalTaxCode = null;
+            _portalUsername = "";
             _sessionRejected = false;
-            lblStatusUser.Text = "";
-            lblLogout.Visible = false;
-            panelSearch.Visible = false;
-            panelLogin.Visible = true;
-            CenterLoginPanel();
-            AppendLog("ℹ️ Đã đăng xuất.");
-            await LoadCaptchaAsync();
+            UpdatePortalUi();
+            AppendLog("ℹ️ Đã đăng xuất cổng thuế.");
         }
 
         /// <summary>Sao lưu tự động mỗi ngày ở nền vào %AppData%\E-Tax\backups; lỗi chỉ ghi log.</summary>
@@ -398,23 +403,40 @@ namespace E_Tax
             await LoadCaptchaAsync();
         }
 
+        /// <summary>Tải captcha vào ô ảnh của thẻ đăng nhập cũ (chỉ còn dùng khi thẻ đó hiện).</summary>
         private async Task LoadCaptchaAsync()
         {
             try
+            {
+                var image = await FetchCaptchaImageAsync(CancellationToken.None);
+                if (image != null) SetCaptchaImage(image);
+            }
+            catch (Exception ex)
+            {
+                AppendLog("❌ Lỗi khi load Captcha: " + ex.Message);
+            }
+        }
+
+        /// <summary>
+        /// Lấy captcha mới từ cổng thuế, nhớ captchaKey cho lần đăng nhập kế tiếp và trả ảnh (popup đăng nhập dùng qua delegate).
+        /// Lỗi tải/đọc thì ném lỗi có thông điệp để hiện cho người dùng; SVG không vẽ được thì trả ảnh nhắc tải lại.
+        /// </summary>
+        private async Task<Image?> FetchCaptchaImageAsync(CancellationToken ct)
+        {
             {
                 AppendLog("👉 Đang tải Captcha...");
 
                 using var req = GdtApi.CreateRequest(HttpMethod.Get, "captcha", "application/json, text/plain, */*", withPortalHeaders: true);
                 req.Headers.Add("Accept-Language", "vi-VN,vi;q=0.9,en-US;q=0.8");
 
-                var response = await client.SendAsync(req);
+                using var response = await client.SendAsync(req, ct);
                 AppendLog($"HTTP Status: {(int)response.StatusCode} {response.ReasonPhrase}");
 
-                string raw = await response.Content.ReadAsStringAsync();
+                string raw = await response.Content.ReadAsStringAsync(ct);
                 if (string.IsNullOrWhiteSpace(raw) || raw == "{}")
                 {
                     AppendLog("⚠️ Response JSON rỗng hoặc không hợp lệ.");
-                    return;
+                    throw new Exception("Cổng thuế không trả mã captcha, hãy bấm tải lại.");
                 }
 
                 response.EnsureSuccessStatusCode();
@@ -446,8 +468,9 @@ namespace E_Tax
                 {
                     using var ms = new MemoryStream(Encoding.UTF8.GetBytes(svgText));
                     var svgDoc = SvgDocument.Open<SvgDocument>(ms);
-                    SetCaptchaImage(new Bitmap(svgDoc.Draw()));
+                    var image = new Bitmap(svgDoc.Draw());
                     AppendLog("✅ Captcha (SVG) hiển thị thành công.");
+                    return image;
                 }
                 catch (Exception exSvg)
                 {
@@ -462,12 +485,8 @@ namespace E_Tax
                         g.DrawString("Không hiển thị được captcha.", font, Brushes.Black, new PointF(6, 10));
                         g.DrawString("Hãy bấm làm mới để tải lại.", font, Brushes.Black, new PointF(6, 30));
                     }
-                    SetCaptchaImage(bmp);
+                    return bmp;
                 }
-            }
-            catch (Exception ex)
-            {
-                AppendLog("❌ Lỗi khi load Captcha: " + ex.Message);
             }
         }
 
@@ -501,10 +520,9 @@ namespace E_Tax
 
                 if (success)
                 {
-                    SaveLastUsername(username);
                     MessageBox.Show("✅ Đăng nhập thành công!");
-                    EnterSearchScreen(username);
-                    RememberSession(username);
+                    ApplyPortalLogin(username, chkKeepLogin.Checked);
+                    EnterMainScreen();
 
                     txtUser.Clear();
                     txtPass.Clear();
@@ -541,23 +559,6 @@ namespace E_Tax
             }
         }
 
-        /// <summary>Chuyển sang màn hình tìm kiếm cho tài khoản vừa đăng nhập hoặc vừa khôi phục phiên.</summary>
-        private void EnterSearchScreen(string username)
-        {
-            // Thay MST của phiên trước; chỉ giữ tên đăng nhập (không bao giờ mật khẩu) và chỉ khi là MST hợp lệ
-            _currentTaxCode = InvoiceGridLogic.CurrentTaxCode(username);
-            lblStatusUser.Text = $"👤 {username}";
-            lblLogout.Visible = true;
-
-            panelLogin.Visible = false;
-            panelSearch.Visible = true;
-            if (_currentTaxCode == null)
-            {
-                AppendLog("ℹ️ Tên đăng nhập không phải MST hợp lệ: không đối chiếu bên mua/bán và không ghi kho hóa đơn.");
-                ShowStatusMessage("Tên đăng nhập không phải MST: sẽ không lưu vào kho hóa đơn.", Color.OrangeRed, 8000);
-            }
-        }
-
         /// <summary>Gắn token vào cookie "jwt" và header Bearer cho mọi request tiếp theo.</summary>
         private void ApplySessionToken(string token)
         {
@@ -576,7 +577,11 @@ namespace E_Tax
             GdtApi.ExpireSessionCookies(cookieContainer, new Uri(GdtApi.PortalUrl));
         }
 
-        private async Task<bool> LoginAsync(string username, string password, string captchaValue)
+        /// <summary>
+        /// Đăng nhập cổng thuế bằng captchaKey của lần tải captcha gần nhất; thành công thì gắn token cho các request sau.
+        /// Không lưu mật khẩu ở đâu cả. Popup đăng nhập gọi qua delegate.
+        /// </summary>
+        private async Task<bool> LoginAsync(string username, string password, string captchaValue, CancellationToken ct = default)
         {
             ClearStoredSession();
             try
@@ -595,8 +600,8 @@ namespace E_Tax
                     "application/json, text/plain, */*", withPortalHeaders: true);
                 req.Content = new StringContent(JsonSerializer.Serialize(payload), Encoding.UTF8, "application/json");
 
-                var response = await client.SendAsync(req);
-                string respText = await response.Content.ReadAsStringAsync();
+                using var response = await client.SendAsync(req, ct);
+                string respText = await response.Content.ReadAsStringAsync(ct);
                 AppendLog($"HTTP Status: {(int)response.StatusCode} {response.ReasonPhrase}");
 
                 if (!response.IsSuccessStatusCode)
@@ -630,9 +635,12 @@ namespace E_Tax
                     return false;
 
                 ApplySessionToken(jwtToken);
-                // Có thể đăng nhập lại bằng MST khác: bỏ dữ liệu của phiên trước
-                ClearSearchData();
+                // Đăng nhập MST khác MST đang xem: ApplyPortalLogin chuyển doanh nghiệp và xóa dữ liệu đang hiện
                 return true;
+            }
+            catch (OperationCanceledException) when (ct.IsCancellationRequested)
+            {
+                throw; // popup đăng nhập bị đóng giữa chừng
             }
             catch (Exception ex)
             {
@@ -664,6 +672,7 @@ namespace E_Tax
                     txtMachineId.Text = MachineId.Get();
                     panelActivation.Visible = true;
                     SetLoginInputsEnabled(false);
+                    ShowActivationScreen();
                     MessageBox.Show("Thời gian dùng thử của bạn đã kết thúc. Vui lòng kích hoạt sản phẩm.", "Hết hạn", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                     break;
             }
@@ -708,6 +717,7 @@ namespace E_Tax
                 case LicenseKeyResult.Valid:
                     MessageBox.Show("✅ Kích hoạt thành công! Cảm ơn bạn đã sử dụng sản phẩm.", "Thành công", MessageBoxButtons.OK, MessageBoxIcon.Information);
                     CheckForLicense();
+                    if (!panelActivation.Visible) EnterMainScreen();
                     break;
                 case LicenseKeyResult.WrongMachine:
                     MessageBox.Show("❌ Mã kích hoạt không dành cho máy này.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
@@ -818,8 +828,9 @@ namespace E_Tax
         {
             try
             {
-                using var req = GdtApi.CreateRequest(HttpMethod.Get, $"{endpoint}?{queryString}", "application/json", jwtToken);
-                var response = await client.SendAsync(req, ct);
+                using var response = await RateLimitGate.Shared.SendAsync(client,
+                    () => GdtApi.CreateRequest(HttpMethod.Get, $"{endpoint}?{queryString}", "application/json", jwtToken),
+                    HttpCompletionOption.ResponseContentRead, AppendLog, "Tra cứu", RateLimitGate.DefaultDelays, ct);
                 string text = await response.Content.ReadAsStringAsync(ct);
                 AppendLog($"HTTP Status: {(int)response.StatusCode} {response.ReasonPhrase}");
 
@@ -854,10 +865,11 @@ namespace E_Tax
         /// </summary>
         private async Task<(List<SearchResult> Results, List<string> FailedChunks, IReadOnlyList<string> CompletenessWarnings)> SearchInvoicesAsync(
             DateTime fromDate, DateTime toDate, bool includeSold, bool includeBought, Action<string> reportStatus,
-            CancellationToken ct = default)
+            CancellationToken ct = default, List<SearchResult>? collected = null)
         {
             _sessionRejected = false;
-            var allResults = new List<SearchResult>();
+            // collected: nơi gom HĐ theo từng trang, để người gọi vẫn lưu được phần đã lấy khi bị hủy giữa chừng
+            var allResults = collected ?? new List<SearchResult>();
             var failedChunks = new List<string>();
             var totals = new SearchTotals();
             DateTime loopStartDate = fromDate;
@@ -955,8 +967,10 @@ namespace E_Tax
 
                 AppendLog($"📥 Đang tải ZIP cho HĐ [{invoice.Ky_hieu_hoa_don} - {invoice.So_hoa_don}]...");
 
-                using var req = GdtApi.CreateRequest(HttpMethod.Get, url, "application/zip, */*", jwtToken, withPortalHeaders: true);
-                var response = await client.SendAsync(req, HttpCompletionOption.ResponseHeadersRead, ct);
+                using var response = await RateLimitGate.Shared.SendAsync(client,
+                    () => GdtApi.CreateRequest(HttpMethod.Get, url, "application/zip, */*", jwtToken, withPortalHeaders: true),
+                    HttpCompletionOption.ResponseHeadersRead, AppendLog, $"Tải HĐ [{invoice.Ky_hieu_hoa_don} - {invoice.So_hoa_don}]",
+                    RateLimitGate.DefaultDelays, ct);
 
                 if (!response.IsSuccessStatusCode)
                 {
@@ -1025,7 +1039,8 @@ namespace E_Tax
         /// Lấy chi tiết hàng hóa của nhiều hóa đơn và xuất ra một file Excel tổng hợp.
         /// </summary>
         /// <returns>Ký hiệu-số các hóa đơn không lấy được chi tiết (không có trong file).</returns>
-        private async Task<List<string>> ExportInvoiceDetailsToExcelAsync(List<SearchResult> invoices, string filePath, CancellationToken ct = default)
+        private async Task<List<string>> ExportInvoiceDetailsToExcelAsync(List<SearchResult> invoices, string filePath, CancellationToken ct = default,
+            string? ownerTaxCode = null)
         {
             var failedInvoices = new List<string>();
             if (invoices == null || !invoices.Any())
@@ -1038,7 +1053,7 @@ namespace E_Tax
             int globalStt = 1;
 
             // Dùng lại chi tiết đã tải (cache), HĐ chưa có thì tải song song
-            var allPages = await _detailService.PrefetchAsync(invoices, null, ct);
+            var allPages = await _detailService.PrefetchAsync(invoices, null, ct, ownerTaxCode: ownerTaxCode);
             // PrefetchAsync trả null khi hủy: không được ghi Excel thiếu
             ct.ThrowIfCancellationRequested();
 
@@ -1150,29 +1165,38 @@ namespace E_Tax
             dgvBan.DataSource = null;
             dgvVatNop.DataSource = null;
             dgvGiamThue.DataSource = null;
+            SetSyncNotice(null);
             UpdateInvoiceSummary();
         }
 
-        private void btnExportBangKeMua_Click(object sender, EventArgs e) => ExportTaxListing(InvoiceType.Bought);
+        private async void btnExportBangKeMua_Click(object sender, EventArgs e) => await RunFlowAsync("Xuất bảng kê", () => ExportTaxListingAsync(InvoiceType.Bought));
 
-        private void btnExportBangKeBan_Click(object sender, EventArgs e) => ExportTaxListing(InvoiceType.Sold);
+        private async void btnExportBangKeBan_Click(object sender, EventArgs e) => await RunFlowAsync("Xuất bảng kê", () => ExportTaxListingAsync(InvoiceType.Sold));
 
         /// <summary>
         /// Xuất bảng kê toàn bộ kết quả lần tìm kiếm gần nhất (không theo bộ lọc lưới) theo kỳ đã tìm.
-        /// Dừng nếu còn HĐ/trang thiếu dữ liệu để không xuất bảng kê thiếu mà không báo.
+        /// HĐ chưa có chi tiết trong máy: hỏi lấy từ cổng; không lấy thì xuất phần đã có và ghi rõ HĐ thiếu.
+        /// Dừng nếu còn HĐ thiếu dữ liệu vì lý do khác (lỗi đọc chi tiết, thiếu khóa) để không xuất bảng kê thiếu mà không báo.
         /// </summary>
-        private void ExportTaxListing(InvoiceType type)
+        private async Task ExportTaxListingAsync(InvoiceType type)
         {
             string kindText = type == InvoiceType.Bought ? "mua vào" : "bán ra";
+            if (_latestResults.Count == 0)
+            {
+                MessageBox.Show(this, "Chưa có hóa đơn nào. Hãy Tìm kiếm (hoặc Đồng bộ nếu máy chưa có dữ liệu) trước khi xuất bảng kê.", "Chưa có dữ liệu", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            var missingDetails = await EnsureDetailsForReportAsync();
             var items = _detailGridManager.LatestItems;
             if (items.Count == 0)
             {
-                MessageBox.Show(this, "Chưa có dữ liệu chi tiết hóa đơn. Hãy tìm kiếm trước khi xuất bảng kê.", "Chưa có dữ liệu", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                MessageBox.Show(this, "Chưa có dữ liệu chi tiết hóa đơn trong máy. Bấm Đồng bộ (tick \"Chi tiết dòng hàng hóa\") rồi xuất bảng kê.", "Chưa có dữ liệu", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
             var selection = TaxableInvoices.Select(items, _latestResults, TaxListing.DirectionLabel(type));
-            string? blockReason = TaxListing.ExportBlockReason(_detailGridManager.LastFailedCount + _lastFailedSearchPages)
+            // HĐ người dùng chọn không lấy chi tiết được liệt kê trong cảnh báo, không chặn xuất
+            string? blockReason = TaxListing.ExportBlockReason(Math.Max(0, _detailGridManager.LastFailedCount - missingDetails.Count) + _lastFailedSearchPages)
                 ?? TaxableInvoices.UnknownBlockReason(selection.Unknown);
             if (blockReason != null)
             {
@@ -1198,6 +1222,8 @@ namespace E_Tax
                 .Concat(TaxableInvoices.OutputNotes(items, _latestResults, _lastSearchPeriod, TaxListing.DirectionLabel(type)))
                 .Concat(_lastSearchWarnings.Where(w => w.StartsWith(TaxListing.DirectionLabel(type), StringComparison.Ordinal)))
                 .ToList();
+            var missingHere = missingDetails.Where(r => r.Loai_hoa_don == TaxListing.DirectionLabel(type)).ToList();
+            if (missingHere.Count > 0) warnings.Insert(0, MissingDetailsWarning(missingHere));
             if (warnings.Count > 0 && MessageBox.Show(this,
                     $"Bảng kê {kindText} có các điểm cần lưu ý:\n\n - {string.Join("\n - ", warnings)}\n\nVẫn xuất bảng kê?",
                     "Cảnh báo trước khi xuất", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
@@ -1232,13 +1258,12 @@ namespace E_Tax
 
         private async void btnLeftSearch_Click(object sender, EventArgs e) => await RunFlowAsync("Tìm kiếm", () => btnLeftSearch_RunAsync(sender, e));
 
+        /// <summary>
+        /// Tìm kiếm chỉ đọc dữ liệu đã đồng bộ trong máy (kho hóa đơn + kho chi tiết), không bao giờ gọi cổng thuế.
+        /// Khoảng ngày chưa đồng bộ đủ thì báo đoạn thiếu và nhắc bấm Đồng bộ.
+        /// </summary>
         private async Task btnLeftSearch_RunAsync(object sender, EventArgs e)
         {
-            if (string.IsNullOrEmpty(jwtToken))
-            {
-                MessageBox.Show("Bạn chưa đăng nhập...", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                return;
-            }
             DateTime globalFromDate = dtpFromDate.Value.Date;
             DateTime globalToDate = dtpToDate.Value.Date;
             if (globalFromDate > globalToDate)
@@ -1247,125 +1272,33 @@ namespace E_Tax
                 return;
             }
 
-            ClearSearchData();
-            _lastSearchPeriod = CaptureSelectedPeriod(globalFromDate, globalToDate);
             var searchScope = new SearchScope(rbBought.Checked || rbAllInvoices.Checked, rbSold.Checked || rbAllInvoices.Checked);
-            _lastSearchScope = searchScope;
-            btnLeftSearch.Enabled = false;
-            btnLeftSearch.Text = "Đang tìm...";
-            this.Cursor = Cursors.WaitCursor;
             ResetFilterInputs();
-
-            var modal = ProcessingForm.ShowFor(this);
-            var ct = modal.CancellationToken;
-            bool showCompleted = false;
-
-            try
+            if (_currentTaxCode == null)
             {
-                var (results, failedChunks, completenessWarnings) = await SearchInvoicesAsync(
-                    globalFromDate, globalToDate,
-                    includeSold: searchScope.Sold,
-                    includeBought: searchScope.Bought,
-                    modal.UpdateStatus, ct);
-
-                ct.ThrowIfCancellationRequested();
-                modal.UpdateStatus("Đang tổng hợp kết quả...");
-                _latestResults = results;
-                _lastFailedSearchPages = failedChunks.Count;
-                _lastSearchWarnings = completenessWarnings;
-
-                // Phiên bị cổng từ chối giữa chừng: bỏ kết quả dở, báo và đăng xuất ở dưới
-                if (_latestResults.Any() && !_sessionRejected)
-                {
-                    // Chỉ lưu những gì đã lấy được; trang lỗi không xóa gì khỏi kho (Upsert không bao giờ xóa)
-                    TrackStoreTask(StoreInvoicesAsync(_latestResults));
-                    modal.UpdateStatus($"Đang hiển thị {_latestResults.Count} hóa đơn...");
-                    BindMainGrid(_latestResults);
-
-                    dgvGiamThue.DataSource = null;
-                    dgvGiamThue.DataSource = _latestResults;
-
-                    modal.UpdateStatus($"Đang tải chi tiết cho {_latestResults.Count} hóa đơn...");
-                    int detailFailed = await _detailGridManager.PopulateDetailGridAsync(_latestResults, ct,
-                        done => modal.Report(new BatchProgress("Tải chi tiết HĐ", done, _latestResults.Count, 0)));
-                    showCompleted = !failedChunks.Any() && detailFailed == 0 && !completenessWarnings.Any();
-                    if (detailFailed > 0)
-                    {
-                        MessageBox.Show($"Không lấy được chi tiết hàng hóa của {detailFailed}/{_latestResults.Count} hóa đơn (phiên đăng nhập có thể đã hết hạn hoặc lỗi kết nối).\nCác bảng chi tiết có thể bị thiếu, hãy tìm kiếm lại. Xem log để biết thêm.", "Thiếu dữ liệu chi tiết", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    }
-                }
-                else
-                {
-                    ClearSearchData();
-                    // Có trang lỗi thì chưa thể nói là không có hóa đơn
-                    string? loadError = InvoiceSearchResults.LoadFailureMessage(failedChunks);
-                    if (_sessionRejected)
-                    {
-                        lblDownloadStatus.Text = "Phiên đăng nhập đã hết hạn.";
-                    }
-                    else if (loadError != null)
-                    {
-                        lblDownloadStatus.Text = "Không tải được danh sách hóa đơn.";
-                        MessageBox.Show(loadError, "Lỗi tải danh sách", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    }
-                    else
-                    {
-                        lblDownloadStatus.Text = "Không tìm thấy hóa đơn nào.";
-                        MessageBox.Show("Không tìm thấy hóa đơn nào phù hợp với điều kiện tìm kiếm.", "Thông báo", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    }
-                }
-
-                if (_latestResults.Any() && completenessWarnings.Any())
-                {
-                    foreach (string warning in completenessWarnings) AppendLog("⚠️ " + warning);
-                    MessageBox.Show(string.Join("\n", completenessWarnings), "Kết quả tìm kiếm có thể thiếu", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                }
-
-                if (_latestResults.Any() && failedChunks.Any())
-                {
-                    string errorList = string.Join("\n - ", failedChunks);
-                    MessageBox.Show($"Đã hoàn tất tìm kiếm, tuy nhiên đã xảy ra lỗi ở các khoảng thời gian/trang sau:\n - {errorList}\n\nKết quả có thể bị thiếu.", "Lỗi trong quá trình tìm kiếm", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                }
-            }
-            catch (OperationCanceledException) when (ct.IsCancellationRequested)
-            {
-                // Hủy: bỏ mọi kết quả dở dang, không hiện lỗi/"Hoàn tất"
-                AppendLog("ℹ️ Người dùng đã hủy tìm kiếm.");
                 ClearSearchData();
-                showCompleted = false;
-                ShowStatusMessage("Đã hủy tìm kiếm.", Color.OrangeRed);
-            }
-            catch (JsonException jsonEx)
-            {
-                AppendLog($"❌ Lỗi phân tích JSON kết quả tìm kiếm: {jsonEx}");
-                MessageBox.Show($"Lỗi xử lý dữ liệu trả về: {jsonEx.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-            catch (Exception ex)
-            {
-                AppendLog($"❌ Lỗi không mong muốn khi tìm kiếm: {ex}");
-                MessageBox.Show($"Đã xảy ra lỗi không mong muốn: {ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            }
-            finally
-            {
-                this.Enabled = true;
-                modal.CloseFromOwner();
-
-                btnLeftSearch.Enabled = true;
-                btnLeftSearch.Text = LabelOf(btnLeftSearch);
-                this.Cursor = Cursors.Default;
-            }
-
-            if (_sessionRejected)
-            {
-                MessageBox.Show(this, "Phiên đăng nhập đã hết hạn hoặc bị cổng thuế từ chối. Vui lòng đăng nhập lại.", "Hết phiên đăng nhập", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                await LogoutAsync();
+                SetSyncNotice("Máy chưa có dữ liệu hóa đơn. Bấm Đồng bộ để lấy từ cổng thuế.", warn: true);
+                MessageBox.Show(this, "Máy chưa có dữ liệu hóa đơn của doanh nghiệp nào.\nBấm \"Đồng bộ\" để lấy hóa đơn từ cổng thuế về máy.", "Chưa có dữ liệu", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
 
-            // Chỉ báo hoàn tất khi có kết quả và không có lỗi (các trường hợp khác đã có thông báo riêng)
-            if (showCompleted)
+            btnLeftSearch.Enabled = false;
+            btnLeftSearch.Text = "Đang tìm...";
+            this.Cursor = Cursors.WaitCursor;
+            try
             {
-                MessageBox.Show("✅ Hoàn tất tìm kiếm. Dữ liệu đã thêm đầy đủ vào các bảng.", "Hoàn tất", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                await ShowLocalResultsAsync(globalFromDate, globalToDate, searchScope, CancellationToken.None);
+            }
+            catch (Exception ex)
+            {
+                AppendLog($"❌ Lỗi không mong muốn khi tìm trong máy: {ex}");
+                MessageBox.Show(this, $"Đã xảy ra lỗi không mong muốn: {ex.Message}", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            finally
+            {
+                btnLeftSearch.Enabled = true;
+                btnLeftSearch.Text = LabelOf(btnLeftSearch);
+                this.Cursor = Cursors.Default;
             }
         }
 
@@ -1462,6 +1395,11 @@ namespace E_Tax
 
         private async Task btnTaiHDGoc_RunAsync(object sender, EventArgs e)
         {
+            // Tải HĐ gốc tìm lại trên cổng thuế: cần phiên cổng; dữ liệu ghi vào MST của phiên đó
+            if (!await EnsurePortalSessionAsync()) return;
+            if (_portalTaxCode != null && _portalTaxCode != _currentTaxCode) SwitchCompany(_portalTaxCode);
+            _sessionRejected = false;
+
             btnTaiHDGoc.Text = "Đang xử lý...";
             btnTaiHDGoc.Refresh();
 
@@ -1483,6 +1421,7 @@ namespace E_Tax
                 this.Cursor = Cursors.Default;
                 btnTaiHDGoc.Text = LabelOf(btnTaiHDGoc);
             }
+            if (_sessionRejected) HandleSessionRejected();
         }
 
         /// <summary>
@@ -1493,7 +1432,7 @@ namespace E_Tax
         {
             if (string.IsNullOrEmpty(jwtToken))
             {
-                MessageBox.Show("Bạn chưa đăng nhập hoặc token không hợp lệ!", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                MessageBox.Show("Chưa đăng nhập cổng thuế. Bấm lại để đăng nhập.", "Lỗi", MessageBoxButtons.OK, MessageBoxIcon.Error);
                 return;
             }
 
@@ -1513,7 +1452,10 @@ namespace E_Tax
             var modal = new ProcessingForm();
             modal.Show(this);
             modal.Enabled = true;
-            var ct = modal.CancellationToken;
+            // 401 ở bất kỳ request nào cũng hủy lượt tải (như Đồng bộ), không gửi tiếp bằng phiên đã chết
+            using var flowCts = CancellationTokenSource.CreateLinkedTokenSource(modal.CancellationToken);
+            _portalFlowCts = flowCts;
+            var ct = flowCts.Token;
             bool modalOpen = true;
             void CloseModal()
             {
@@ -1536,9 +1478,12 @@ namespace E_Tax
             DownloadJobStore? jobStore = null;
             string? jobId = null;
             int sinceFlush = 0;
-            string? storeOwner = _currentTaxCode; // chụp lúc bắt đầu: đổi phiên giữa chừng không làm lẫn doanh nghiệp
+            string? storeOwner = _portalTaxCode; // MST của phiên cổng, chụp lúc bắt đầu: đổi phiên giữa chừng không làm lẫn doanh nghiệp
             // HĐ đã xong trong lượt này (hoặc bỏ qua hợp lệ khi tiếp tục) kèm đường dẫn file kết quả, để gắn vào kho trước khi xóa thư mục làm việc
             var finishedForStore = new List<(SearchResult Invoice, string PdfPath, string XmlPath)>();
+            // HTML thể hiện để lưu kho (xem không cần Chromium); để ngoài thư mục làm việc nên không lọt vào ZIP kết quả
+            string htmlStash = Path.Combine(Path.GetTempPath(), $"E-Tax-Html_{Guid.NewGuid()}");
+            var htmlFor = new Dictionary<SearchResult, string>(ReferenceEqualityComparer.Instance);
 
             void JobMark(string key, DownloadItemState state, string? error)
             {
@@ -1579,7 +1524,7 @@ namespace E_Tax
                 }
 
                 ShowStatusMessage($"Tìm thấy {invoicesToDownload.Count} hóa đơn. Bắt đầu tải và xử lý...", Color.Green);
-                TrackStoreTask(StoreInvoicesAsync(invoicesToDownload));
+                if (storeOwner != null) TrackStoreTask(StoreInvoicesAsync(invoicesToDownload, storeOwner));
 
                 // Excel giữ đủ theo loại; phần tải chỉ lấy mỗi hóa đơn thật một lần
                 var downloadPlan = InvoiceDownloadPlan.Build(invoicesToDownload);
@@ -1661,7 +1606,9 @@ namespace E_Tax
                 await ExportSearchResultsToExcelAsync(invoicesToDownload, Path.Combine(reportSubFolder, "0_DanhSachHoaDon.xlsx"));
 
                 modal.UpdateStatus("Bước 3: Đang tạo file Excel chi tiết...");
-                var detailFailed = await ExportInvoiceDetailsToExcelAsync(invoicesToDownload, Path.Combine(reportSubFolder, "0_ChiTietHoaDon.xlsx"), ct);
+                // Chi tiết lưu vào MST của phiên cổng; tên đăng nhập không phải MST thì không lưu đĩa (không ghi nhầm sang MST đang xem)
+                var detailFailed = await ExportInvoiceDetailsToExcelAsync(invoicesToDownload, Path.Combine(reportSubFolder, "0_ChiTietHoaDon.xlsx"), ct,
+                    storeOwner ?? InvoiceDetailService.NoOwner);
                 failedChunks.AddRange(detailFailed.Select(id => $"{id} (Lỗi lấy chi tiết cho Excel)"));
 
                 // --- Bước 4: Tải ZIP, giải nén, lấy PDF (hoặc convert HTML) và XML ---
@@ -1714,25 +1661,13 @@ namespace E_Tax
                         }
                         successCount++;
 
-                        Directory.CreateDirectory(tempExtractPath);
-                        await Task.Run(() => ZipFile.ExtractToDirectory(zipFilePath, tempExtractPath, true));
-                        ct.ThrowIfCancellationRequested();
-
-                        string? pdfFile = FindFirstFile(tempExtractPath, "*.pdf");
-                        string? htmlFile = FindFirstFile(tempExtractPath, "*.html");
-                        string? xmlFile = FindFirstFile(tempExtractPath, "*.xml");
-
-                        if (pdfFile != null)
+                        int shown = i + 1;
+                        string stashedHtml = Path.Combine(htmlStash, $"HD_{invoiceIdentifier}.html");
+                        htmlFor[invoice] = stashedHtml;
+                        var source = await ProduceInvoiceFilesAsync(zipFilePath, tempExtractPath, outputPdfPath, itemXmlPath, pdfConverter,
+                            () => modal.UpdateStatus($"Convert HTML... ({shown}/{totalInvoices})"), ct, stashedHtml);
+                        if (source != PdfSource.None)
                         {
-                            File.Copy(pdfFile, outputPdfPath, true);
-                            pdfProduced = true;
-                            producedPdfs.Add((planItem, outputPdfPath));
-                            convertSuccessCount++;
-                        }
-                        else if (htmlFile != null)
-                        {
-                            modal.UpdateStatus($"Convert HTML... ({i + 1}/{totalInvoices})");
-                            await pdfConverter.ConvertAsync(htmlFile, outputPdfPath);
                             pdfProduced = true;
                             producedPdfs.Add((planItem, outputPdfPath));
                             convertSuccessCount++;
@@ -1741,11 +1676,6 @@ namespace E_Tax
                         {
                             AppendLog($"⚠️ (Tải gốc) Không tìm thấy PDF/HTML cho HĐ: {invoiceIdentifier}");
                             failedChunks.Add($"{invoiceIdentifier} (Không tìm thấy PDF/HTML)");
-                        }
-
-                        if (xmlFile != null)
-                        {
-                            File.Copy(xmlFile, itemXmlPath, true);
                         }
 
                         if (pdfProduced)
@@ -1888,12 +1818,17 @@ namespace E_Tax
             }
             finally
             {
+                _portalFlowCts = null;
                 CloseModal();
                 JobFlush();
-                // Gắn file vào kho trước khi thư mục làm việc bị xóa; lỗi chỉ cảnh báo
-                var attachTask = AttachDownloadedFilesAsync(storeOwner, finishedForStore);
+                // Gắn file (kèm HTML nếu có) vào kho trước khi thư mục làm việc bị xóa; lỗi chỉ cảnh báo
+                var attachTask = AttachFilesAsync(storeOwner, finishedForStore
+                    .Select(f => (f.Invoice, (IReadOnlyList<string>)new[] { f.PdfPath, f.XmlPath, htmlFor.TryGetValue(f.Invoice, out var h) ? h : "" }))
+                    .ToList());
                 TrackStoreTask(attachTask);
                 await attachTask;
+                try { if (Directory.Exists(htmlStash)) Directory.Delete(htmlStash, true); }
+                catch (Exception exStash) { AppendLog($"⚠️ Không xóa được thư mục tạm HTML: {exStash.Message}"); }
                 try
                 {
                     // Thư mục làm việc chỉ xóa khi không hủy, mọi HĐ đã xong và kết quả đã lưu; còn lại giữ để tiếp tục
@@ -1932,26 +1867,36 @@ namespace E_Tax
             statusTimer.Start();
         }
 
-        /// <summary>Lưu HĐ đã lấy được vào kho cục bộ ở luồng nền; lỗi chỉ ghi log và cảnh báo, không làm hỏng tìm kiếm/tải.</summary>
-        private async Task StoreInvoicesAsync(IReadOnlyCollection<SearchResult> invoices)
+        /// <summary>
+        /// Lưu HĐ đã lấy được vào kho cục bộ ở luồng nền (của <paramref name="owner"/>, mặc định MST đang xem); lỗi chỉ ghi log và cảnh báo.
+        /// Trả về true khi đã ghi xong (hoặc không có gì để ghi), false khi không ghi được hay không có MST.
+        /// </summary>
+        private async Task<bool> StoreInvoicesAsync(IReadOnlyCollection<SearchResult> invoices, string? owner = null)
         {
-            string? own = _currentTaxCode;
-            if (own == null || invoices.Count == 0) return;
+            string? own = owner ?? _currentTaxCode;
+            if (own == null) return false;
+            if (invoices.Count == 0) return true;
             var snapshot = invoices.ToList();
             try
             {
                 var result = await Task.Run(() => _store.Upsert(own, snapshot));
                 AppendLog($"ℹ️ Kho hóa đơn: thêm {result.Added}, cập nhật {result.Updated}, không đổi {result.Unchanged}.");
+                return true;
             }
             catch (Exception ex)
             {
                 AppendLog($"⚠️ Không ghi được kho hóa đơn: {ex.GetType().Name}: {ex.Message}");
                 ShowStatusMessage("Cảnh báo: không lưu được vào kho hóa đơn cục bộ (xem log).", Color.OrangeRed, 6000);
+                return false;
             }
         }
 
         /// <summary>Chép PDF/XML đã tải xong vào kho (luồng nền). Chỉ file có thật và không rỗng; lỗi từng HĐ không dừng các HĐ khác.</summary>
-        private async Task AttachDownloadedFilesAsync(string? own, IReadOnlyList<(SearchResult Invoice, string PdfPath, string XmlPath)> items)
+        private Task AttachDownloadedFilesAsync(string? own, IReadOnlyList<(SearchResult Invoice, string PdfPath, string XmlPath)> items) =>
+            AttachFilesAsync(own, items.Select(i => (i.Invoice, (IReadOnlyList<string>)new[] { i.PdfPath, i.XmlPath })).ToList());
+
+        /// <summary>Chép các file (PDF/HTML/XML) của từng HĐ vào kho (luồng nền). Chỉ file có thật và không rỗng; lỗi từng HĐ không dừng các HĐ khác.</summary>
+        private async Task AttachFilesAsync(string? own, IReadOnlyList<(SearchResult Invoice, IReadOnlyList<string> Files)> items)
         {
             if (own == null || items.Count == 0) return;
             _attaching = true;
@@ -1960,11 +1905,11 @@ namespace E_Tax
                 var (attached, failed) = await Task.Run(() =>
                 {
                     int ok = 0, bad = 0;
-                    foreach (var (invoice, pdfPath, xmlPath) in items)
+                    foreach (var (invoice, files) in items)
                     {
                         try
                         {
-                            foreach (string file in InvoiceGridLogic.ExistingNonEmptyFiles(pdfPath, xmlPath))
+                            foreach (string file in InvoiceGridLogic.ExistingNonEmptyFiles(files.ToArray()))
                                 _store.AttachFile(own, invoice, file);
                             ok++;
                         }
@@ -2042,21 +1987,31 @@ namespace E_Tax
         /// <summary>Mở màn hình kê khai từ dữ liệu chi tiết của lần tìm kiếm gần nhất; giữ cổng bận suốt lúc form mở.</summary>
         private async void btnKeKhai_Click(object? sender, EventArgs e)
         {
-            await RunFlowAsync("Kê khai", () =>
+            await RunFlowAsync("Kê khai", async () =>
             {
+                if (_latestResults.Count == 0)
+                {
+                    MessageBox.Show(this, "Chưa có hóa đơn nào. Hãy Tìm kiếm (hoặc Đồng bộ nếu máy chưa có dữ liệu) trước khi lập tờ khai.", "Chưa có dữ liệu", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                // HĐ chưa có chi tiết trong máy: hỏi lấy từ cổng; không lấy thì lập với phần đã có và ghi rõ HĐ thiếu
+                var missingDetails = await EnsureDetailsForReportAsync();
                 var items = _detailGridManager.LatestItems;
                 if (items.Count == 0)
                 {
-                    MessageBox.Show(this, "Chưa có dữ liệu chi tiết hóa đơn. Hãy tìm kiếm trước khi lập tờ khai.", "Chưa có dữ liệu", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    return Task.CompletedTask;
+                    MessageBox.Show(this, "Chưa có dữ liệu chi tiết hóa đơn trong máy. Bấm Đồng bộ (tick \"Chi tiết dòng hàng hóa\") rồi lập tờ khai.", "Chưa có dữ liệu", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
                 }
+                // Cảnh báo theo từng chiều (tiền tố nhãn loại HĐ như cảnh báo tìm kiếm) để phần bán ra lọc được
+                var warnings = _lastSearchWarnings
+                    .Concat(missingDetails.GroupBy(r => r.Loai_hoa_don ?? "").Select(g => $"{g.Key}: {MissingDetailsWarning(g.ToList())}"))
+                    .ToList();
                 var included = TaxableInvoices.IncludedHeaders(_latestResults).ToList();
                 int nonVnd = TaxListing.CountNonVnd(included, InvoiceType.Bought) + TaxListing.CountNonVnd(included, InvoiceType.Sold);
                 using var form = new KeKhaiForm(items, _lastSearchPeriod, _currentTaxCode,
-                    _detailGridManager.LastFailedCount + _lastFailedSearchPages, _detailGridManager.LastNoLineCount, nonVnd,
-                    _latestResults, _lastSearchScope, _lastSearchWarnings, _detailGridManager.LastNoLineSoldCount);
+                    Math.Max(0, _detailGridManager.LastFailedCount - missingDetails.Count) + _lastFailedSearchPages, _detailGridManager.LastNoLineCount, nonVnd,
+                    _latestResults, _lastSearchScope, warnings, _detailGridManager.LastNoLineSoldCount);
                 form.ShowDialog(this);
-                return Task.CompletedTask;
             });
         }
 
@@ -2107,6 +2062,9 @@ namespace E_Tax
 
         private async void btnXemHD_Click(object sender, EventArgs e) => await RunFlowAsync("Xem hóa đơn", () => btnXemHD_RunAsync(sender, e));
 
+        /// <summary>
+        /// Mở bản PDF của HĐ đang chọn từ kho trong máy. Chưa có thì hỏi lấy từ cổng thuế (tải ZIP, lưu vào kho rồi mở).
+        /// </summary>
         private async Task btnXemHD_RunAsync(object sender, EventArgs e)
         {
             if (dgvMain.CurrentRow == null)
@@ -2119,51 +2077,66 @@ namespace E_Tax
                 "Hóa đơn được chọn thiếu thông tin cần thiết (MST, Ký hiệu, Số HĐ, KH Mẫu số).");
             if (selectedInvoice == null) return;
 
+            string? own = _currentTaxCode;
+            bool hasLocal = HasLocalOriginal(own, selectedInvoice) || LocalFileOf(own, selectedInvoice, ".xml") != null;
+            if (!hasLocal)
+            {
+                if (!AskFetchFromPortal("file gốc", 1))
+                {
+                    MessageBox.Show(this, $"Hóa đơn {selectedInvoice.Ky_hieu_hoa_don}-{selectedInvoice.So_hoa_don} chưa có file gốc trong máy (chưa đồng bộ file gốc).",
+                        "Chưa có file gốc", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    return;
+                }
+                if (!await EnsurePortalForViewedAsync()) return;
+            }
+
             btnXemHD.Enabled = false;
             btnXemHD.Text = "Đang tải...";
             // Thư mục tạm không bị xóa vì file hóa đơn vẫn đang được mở bằng ứng dụng ngoài
             string tempDirectory = Path.Combine(Path.GetTempPath(), $"E-Tax-View_{Guid.NewGuid()}");
-            string extractPath = Path.Combine(tempDirectory, "extracted");
 
             try
             {
-                Directory.CreateDirectory(extractPath);
-
-                string? zipFilePath = await DownloadSingleInvoiceZipAsync(selectedInvoice, tempDirectory);
-                if (zipFilePath == null)
+                Directory.CreateDirectory(tempDirectory);
+                string? failure = null;
+                if (!hasLocal)
                 {
-                    MessageBox.Show("Không thể tải được file ZIP chứa hóa đơn.", "Lỗi tải file", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    // Lưu nguyên HTML/PDF/XML vào kho, không convert: xem HTML không cần Chromium
+                    var (_, failed) = await FetchOriginalFilesAsync(own!, new[] { selectedInvoice }, Path.Combine(tempDirectory, "fetch"), null, CancellationToken.None);
+                    failed.TryGetValue(selectedInvoice, out failure);
+                }
+                if (_sessionRejected)
+                {
+                    HandleSessionRejected();
                     return;
                 }
 
+                // Ưu tiên HTML, sau đó PDF (như trước); chỉ có XML thì mở thư mục chứa XML
+                string? source = LocalFileOf(own, selectedInvoice, ".html") ?? LocalFileOf(own, selectedInvoice, ".pdf");
+                string? xml = LocalFileOf(own, selectedInvoice, ".xml");
+                if (source == null && xml == null)
+                {
+                    MessageBox.Show($"Không lấy được file gốc của hóa đơn{(failure != null ? $" ({failure})" : "")}. Xem log để biết thêm.", "Lỗi tải file", MessageBoxButtons.OK, MessageBoxIcon.Error);
+                    return;
+                }
+                if (source == null)
+                {
+                    File.Copy(xml!, Path.Combine(tempDirectory, Path.GetFileName(xml!)), true);
+                    MessageBox.Show("Không có file HTML hoặc PDF thể hiện hóa đơn. Chỉ có file dữ liệu XML.", "Không có bản thể hiện", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                    try { Process.Start(new ProcessStartInfo(tempDirectory) { UseShellExecute = true }); } catch { }
+                    return;
+                }
+
+                // Mở bản sao để ứng dụng xem không giữ khóa file trong kho
+                string fileToOpen = Path.Combine(tempDirectory, $"HD_{selectedInvoice.FileIdentifier}{Path.GetExtension(source)}");
+                File.Copy(source, fileToOpen, true);
                 try
                 {
-                    ZipFile.ExtractToDirectory(zipFilePath, extractPath, true);
+                    Process.Start(new ProcessStartInfo(fileToOpen) { UseShellExecute = true });
                 }
                 catch (Exception ex)
                 {
-                    MessageBox.Show($"Lỗi khi giải nén file ZIP: {ex.Message}", "Lỗi giải nén", MessageBoxButtons.OK, MessageBoxIcon.Error);
-                    return;
-                }
-
-                // Ưu tiên mở HTML, nếu không có thì mở PDF
-                string? fileToOpen = FindFirstFile(extractPath, "*.html") ?? FindFirstFile(extractPath, "*.pdf");
-
-                if (fileToOpen != null)
-                {
-                    try
-                    {
-                        Process.Start(new ProcessStartInfo(fileToOpen) { UseShellExecute = true });
-                    }
-                    catch (Exception ex)
-                    {
-                        MessageBox.Show($"Không thể tự động mở file hóa đơn: {ex.Message}\n\nBạn có thể tìm file trong thư mục:\n{extractPath}", "Lỗi mở file", MessageBoxButtons.OK, MessageBoxIcon.Warning);
-                    }
-                }
-                else
-                {
-                    MessageBox.Show("Không tìm thấy file HTML hoặc PDF thể hiện hóa đơn trong file ZIP tải về. Chỉ có file dữ liệu XML.", "Không có bản thể hiện", MessageBoxButtons.OK, MessageBoxIcon.Information);
-                    try { Process.Start(new ProcessStartInfo(extractPath) { UseShellExecute = true }); } catch { }
+                    MessageBox.Show($"Không thể tự động mở file hóa đơn: {ex.Message}\n\nBạn có thể tìm file trong thư mục:\n{tempDirectory}", "Lỗi mở file", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 }
             }
             catch (Exception ex)
@@ -2261,11 +2234,9 @@ namespace E_Tax
 
             try
             {
-                var pages = await _detailService.GetDetailPagesAsync(selectedInvoice);
-                if (pages == null)
-                {
-                    throw new Exception(DetailFetchError);
-                }
+                // Trong máy trước; thiếu thì hỏi lấy từ cổng (đã báo người dùng nếu không có)
+                var pages = await GetDetailPagesLocalFirstAsync(selectedInvoice);
+                if (pages == null) return;
 
                 var detailRows = BuildDetailRows(pages);
                 string filePath = sfd.FileName;
@@ -2546,7 +2517,8 @@ namespace E_Tax
         }
 
         /// <summary>
-        /// Tải ZIP, giải nén và chuẩn bị đúng một file PDF cho mỗi hóa đơn (lấy PDF sẵn có hoặc convert từ HTML).
+        /// Chuẩn bị đúng một file PDF cho mỗi hóa đơn từ kho trong máy (bản sao trong <paramref name="tempDir"/>).
+        /// HĐ chưa có file gốc: hỏi lấy từ cổng thuế; đồng ý thì tải, lưu vào kho rồi dùng, không thì bỏ qua và liệt kê trong danh sách lỗi.
         /// Thứ tự file trả về theo thứ tự hóa đơn đầu vào. <paramref name="report"/> nhận số hóa đơn đã xong và dòng trạng thái.
         /// </summary>
         private async Task<(List<string> Paths, List<string> Failed)> PrepareInvoicePdfsAsync(
@@ -2556,59 +2528,45 @@ namespace E_Tax
             var invoices = plan.Select(item => item.Invoice).ToList();
             var paths = new List<string>();
             var failed = new List<string>();
+            string? own = _currentTaxCode;
+
+            var reasons = new Dictionary<SearchResult, string>(ReferenceEqualityComparer.Instance);
+            var (_, missing) = SyncPlanner.Split(invoices, invoice => HasLocalOriginal(own, invoice));
+            if (missing.Count > 0 && AskFetchFromPortal("file gốc", missing.Count) && await EnsurePortalForViewedAsync())
+            {
+                var (_, fetchFailed) = await FetchOriginalFilesAsync(own!, missing, Path.Combine(tempDir, "_fetch"), report, CancellationToken.None);
+                foreach (var (invoice, reason) in fetchFailed) reasons[invoice] = reason;
+                if (_sessionRejected) HandleSessionRejected();
+            }
 
             for (int i = 0; i < invoices.Count; i++)
             {
                 SearchResult invoice = invoices[i];
                 string invoiceIdentifier = plan[i].FileId;
-                string invoiceTempDir = Path.Combine(tempDir, $"Invoice_{i}_{invoiceIdentifier}");
-                string extractPath = Path.Combine(invoiceTempDir, "extracted");
-                string outputPdfPath = Path.Combine(invoiceTempDir, $"HD_{invoiceIdentifier}.pdf");
-
                 try
                 {
-                    Directory.CreateDirectory(extractPath);
-
-                    report(i, $"({i + 1}/{invoices.Count}) Đang tải HĐ {invoice.So_hoa_don}...");
-                    string? zipFilePath = await DownloadSingleInvoiceZipAsync(invoice, invoiceTempDir, default, invoiceIdentifier);
-
-                    if (zipFilePath == null)
+                    string? localPdf = LocalFileOf(own, invoice, ".pdf");
+                    string? localHtml = localPdf == null ? LocalFileOf(own, invoice, ".html") : null;
+                    if (localPdf == null && localHtml == null)
                     {
-                        failed.Add($"{invoiceIdentifier} (Lỗi tải file ZIP)");
-                        report(i + 1, $"({i + 1}/{invoices.Count}) Lỗi tải HĐ {invoice.So_hoa_don}");
+                        failed.Add($"{invoiceIdentifier} ({(reasons.TryGetValue(invoice, out var reason) ? reason : "Chưa đồng bộ file gốc")})");
+                        report(i + 1, $"({i + 1}/{invoices.Count}) HĐ {invoice.So_hoa_don} chưa có file gốc");
                         continue;
                     }
-
-                    report(i, $"({i + 1}/{invoices.Count}) Đang giải nén HĐ {invoice.So_hoa_don}...");
-                    await Task.Run(() => ZipFile.ExtractToDirectory(zipFilePath, extractPath, true));
-
-                    report(i, $"({i + 1}/{invoices.Count}) Đang tìm file HĐ {invoice.So_hoa_don}...");
-                    string? pdfFile = FindFirstFile(extractPath, "*.pdf");
-                    string? htmlFile = FindFirstFile(extractPath, "*.html");
-
-                    if (pdfFile != null)
+                    string invoiceTempDir = Path.Combine(tempDir, $"Invoice_{i}_{invoiceIdentifier}");
+                    Directory.CreateDirectory(invoiceTempDir);
+                    string outputPdfPath = Path.Combine(invoiceTempDir, $"HD_{invoiceIdentifier}.pdf");
+                    if (localPdf != null)
                     {
-                        File.Move(pdfFile, outputPdfPath);
-                        paths.Add(outputPdfPath);
-                    }
-                    else if (htmlFile != null)
-                    {
-                        report(i, $"({i + 1}/{invoices.Count}) Đang convert HTML sang PDF...");
-                        try
-                        {
-                            await converter.ConvertAsync(htmlFile, outputPdfPath);
-                            paths.Add(outputPdfPath);
-                        }
-                        catch (Exception exConvert) when (exConvert is not ChromiumUnavailableException)
-                        {
-                            AppendLog($"  -> Lỗi convert HTML->PDF HĐ {invoiceIdentifier}: {exConvert}");
-                            failed.Add($"{invoiceIdentifier} (Lỗi convert HTML sang PDF)");
-                        }
+                        File.Copy(localPdf, outputPdfPath, true);
                     }
                     else
                     {
-                        failed.Add($"{invoiceIdentifier} (Không tìm thấy file PDF/HTML)");
+                        // Kho chỉ có HTML: convert lúc in/gộp
+                        report(i, $"({i + 1}/{invoices.Count}) Đang convert HTML sang PDF...");
+                        await converter.ConvertAsync(localHtml!, outputPdfPath);
                     }
+                    paths.Add(outputPdfPath);
                 }
                 catch (Exception exInvoice) when (exInvoice is not ChromiumUnavailableException)
                 {
@@ -2751,8 +2709,9 @@ namespace E_Tax
 
             try
             {
-                var pages = await _detailService.GetDetailPagesAsync(selectedInvoice);
-                if (pages == null || pages.Count == 0)
+                var pages = await GetDetailPagesLocalFirstAsync(selectedInvoice);
+                if (pages == null) return; // đã báo người dùng
+                if (pages.Count == 0)
                 {
                     MessageBox.Show($"Lỗi khi lấy chi tiết hóa đơn:\n{DetailFetchError.Substring(2)}", "Lỗi API", MessageBoxButtons.OK, MessageBoxIcon.Error);
                     return;

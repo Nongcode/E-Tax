@@ -55,7 +55,11 @@ namespace E_Tax
                 Padding = new Padding(4, 4, 4, 0),
                 BackColor = UiTheme.RibbonBack
             };
-            flow.Controls.Add(Group("grpTraCuu", "Tra cứu", SearchInputs(), Big(btnLeftSearch, "search", "Tìm kiếm", "Tìm hóa đơn trên cổng thuế theo kỳ và loại đã chọn")));
+            // Tìm kiếm + Đồng bộ xếp chồng (nút vừa) để dải lệnh vẫn vừa 1.280px
+            var searchStack = Stack(Medium(btnLeftSearch, "search", "Tìm kiếm", "Tìm hóa đơn đã đồng bộ trong máy theo kỳ và loại đã chọn"),
+                                    Medium(btnDongBo, "refresh", "Đồng bộ", SyncTip));
+            searchStack.Margin = new Padding(0, 3, 0, 0);
+            flow.Controls.Add(Group("grpTraCuu", "Tra cứu", SearchInputs(), searchStack));
             flow.Controls.Add(Group("grpHoaDon", "Hóa đơn",
                 Big(btnXemHD, "eye", "Xem hóa đơn", "Xem hóa đơn đang chọn"),
                 Stack(Small(btnCnKoPdf, "print", "In PDF", "In các hóa đơn đã chọn ra PDF"),
@@ -189,6 +193,19 @@ namespace E_Tax
             button.Anchor = AnchorStyles.Top | AnchorStyles.Left;
             button.Dock = DockStyle.None;
             _ribbonTips.SetToolTip(button, tip);
+            return button;
+        }
+
+        /// <summary>Nút vừa: như nút nhỏ nhưng cao 36px, hai nút xếp chồng bằng chiều cao một nút lớn.</summary>
+        private Button Medium(Button button, string icon, string text, string tip)
+        {
+            Small(button, icon, text, tip);
+            var wide = button.Image;
+            button.Image = WithGap(RibbonIcons.Get(icon, 16, UiTheme.Primary), 4);
+            wide?.Dispose();
+            button.Size = new Size(90, 36);
+            button.Padding = new Padding(2, 0, 0, 0);
+            button.Margin = new Padding(0, 1, 0, 2);
             return button;
         }
 

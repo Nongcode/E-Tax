@@ -16,7 +16,7 @@ namespace E_Tax.Tests
 
         private static readonly string[] Commands =
         {
-            "btnLeftSearch", "btnXemHD", "btnCnKoPdf", "btnGopPdf", "btnTaiHDGoc", "btnExportDS", "btnExportChiTiet",
+            "btnLeftSearch", "btnDongBo", "btnXemHD", "btnCnKoPdf", "btnGopPdf", "btnTaiHDGoc", "btnExportDS", "btnExportChiTiet",
             "btnExportBangKeMua", "btnExportBangKeBan", "btnKeKhai", "btnKhoHoaDon", "btnKiemTraNCC"
         };
 
@@ -286,6 +286,51 @@ namespace E_Tax.Tests
             });
             Assert.Empty(lost);
             Assert.Single(wired, "btnExportDS_Click"); // không bị gắn trùng sau nhiều lần đổi
+        }
+
+        /// <summary>Hàng tìm kiếm ở 1280px (ClientSize 1264×760): vị trí của nút trong khung cha sau khi xếp và co giãn thanh.</summary>
+        private static (int SearchTop, int SyncTop, bool SameParent, int FirstFieldTop) SearchRow(LayoutKind kind) => OnForm(f =>
+        {
+            // Số liệu cỡ 10 tỷ để khối số liệu nhỏ bên phải (kiểu Gọn) rộng như khi có dữ liệu thật
+            var results = (List<SearchResult>)Field(f, "_latestResults");
+            results.Add(new SearchResult { Loai_hoa_don = "Bán ra", Tong_tien_thanh_toan = 9_999_999_999, Tong_tien_thue = 999_999_999, Trang_thai_hoa_don = 1 });
+            results.Add(new SearchResult { Loai_hoa_don = "Mua vào", Tong_tien_thanh_toan = 9_999_999_999, Tong_tien_thue = 999_999_999, Trang_thai_hoa_don = 1 });
+            typeof(Form1).GetMethod("UpdateInvoiceSummary", Any)!.Invoke(f, new object?[] { null });
+            Apply(f, kind);
+            var search = (Control)Field(f, "btnLeftSearch");
+            var sync = (Control)Field(f, "btnDongBo");
+            var flow = search.Parent!;
+            flow.PerformLayout();
+            int firstTop = flow.Controls.Cast<Control>().First().Top;
+            // Chừa 16px: khi form hiện thật, chữ/ô đo lại có thể rộng hơn vài px so với lúc test (chưa tạo handle)
+            int lastRight = flow.Controls.Cast<Control>().Where(c => c.Top == search.Top).Max(c => c.Right + c.Margin.Right);
+            if (lastRight + 16 > flow.ClientSize.Width - flow.Padding.Right) firstTop = int.MinValue / 2; // coi như sát mép = có thể xuống dòng
+            return (search.Top, sync.Top, sync.Parent == flow, firstTop);
+        });
+
+        // Chuẩn: Đồng bộ ngay sau Tìm kiếm, cùng hàng với các ô tìm kiếm (không xuống dòng ở 1280px)
+        [Fact]
+        public void Classic_SearchAndSync_OnFirstRow_At1280()
+        {
+            var (searchTop, syncTop, sameParent, firstTop) = SearchRow(LayoutKind.Classic);
+            Assert.True(sameParent, "Đồng bộ phải nằm cùng hàng với Tìm kiếm");
+            Assert.Equal(searchTop, syncTop);
+            Assert.True(searchTop - firstTop < 30, $"Tìm kiếm bị xuống dòng (top {searchTop}, ô đầu {firstTop})");
+        }
+
+        // Gọn: Tìm kiếm vẫn ở hàng ô ngày/loại HĐ; Đồng bộ là nút đầu thanh công cụ
+        [Fact]
+        public void Compact_SearchNotWrapped_SyncFirstInToolbar_At1280()
+        {
+            var (searchTop, _, _, firstTop) = SearchRow(LayoutKind.Compact);
+            Assert.True(searchTop - firstTop < 30, $"Tìm kiếm bị xuống dòng (top {searchTop}, ô đầu {firstTop})");
+            var first = OnForm(f =>
+            {
+                Apply(f, LayoutKind.Compact);
+                var sync = (Control)Field(f, "btnDongBo");
+                return sync.Parent!.Controls.Cast<Control>().First().Name;
+            });
+            Assert.Equal("btnDongBo", first);
         }
 
         [Fact]

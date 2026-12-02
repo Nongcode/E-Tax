@@ -85,7 +85,7 @@
 |---|---|---|---|---|
 | T-004.1 | Thanh tiêu đề / menu trái màu nhấn | ✅ DONE | `EachLayout_HasAccentBand` ×4 | |
 | T-004.2 | Nền, vạch thẻ số liệu, tiêu đề bảng | ✅ DONE | contrast test thêm 3 cặp | Test bắt chữ phụ trên xanh kiểu Gọn 4.41:1 → đậm màu lên #1D4ED8 |
-| T-004.3 | Kiểm tra cuối | 🟡 | Bản sao: 825/825, 38 warning | Chờ chạy trên repo thật |
+| T-004.3 | Kiểm tra cuối | ✅ DONE | `verify.ps1 -KillApp` repo thật: 825/825, 0 lỗi, 38 warning (mốc 40) | App đã mở lại; đã push 0e688de |
 
 ## Kết quả test gần nhất
 

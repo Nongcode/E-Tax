@@ -17,38 +17,80 @@ namespace E_Tax
         public const int ProductPageSize = 50;
         public const int MaxConcurrency = 3;
 
-        private static readonly TimeSpan[] DefaultRetryDelays = { TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2) };
+        private static readonly TimeSpan[] DefaultRetryDelays = { TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(15) };
 
         private readonly HttpClient _client;
         private readonly Func<string> _getJwtToken;
         private readonly Action<string> _log;
         private readonly TimeSpan[] _retryDelays;
+        private readonly RateLimitGate _gate;
+        private readonly DetailStore? _store;
+        private readonly Func<string?>? _ownTaxCode;
         // Giới hạn số request đồng thời tới cổng thuế (dùng chung cho mọi lời gọi)
         private readonly SemaphoreSlim _throttle = new SemaphoreSlim(MaxConcurrency, MaxConcurrency);
         // Chỉ lưu kết quả thành công đầy đủ
         private readonly ConcurrentDictionary<string, IReadOnlyList<string>> _cache = new ConcurrentDictionary<string, IReadOnlyList<string>>();
 
-        public InvoiceDetailService(HttpClient client, Func<string> getJwtToken, Action<string> log, TimeSpan[]? retryDelays = null)
+        public InvoiceDetailService(HttpClient client, Func<string> getJwtToken, Action<string> log, TimeSpan[]? retryDelays = null, RateLimitGate? gate = null,
+            DetailStore? store = null, Func<string?>? ownTaxCode = null)
         {
             _client = client ?? throw new ArgumentNullException(nameof(client));
             _getJwtToken = getJwtToken ?? throw new ArgumentNullException(nameof(getJwtToken));
             _log = log ?? throw new ArgumentNullException(nameof(log));
             _retryDelays = retryDelays ?? DefaultRetryDelays;
+            _gate = gate ?? RateLimitGate.Shared;
+            _store = store;
+            _ownTaxCode = ownTaxCode;
         }
+
+        /// <summary>Giá trị ownerTaxCode nghĩa là "không có chủ dữ liệu": không đọc/ghi kho chi tiết trên đĩa.</summary>
+        public const string NoOwner = "";
 
         public void ClearCache() => _cache.Clear();
 
+        // null = dùng MST đang xem (delegate); NoOwner = không đĩa; còn lại = MST ghi rõ (vd. MST của phiên cổng)
+        private string? ResolveOwner(string? ownerTaxCode) =>
+            ownerTaxCode == null ? _ownTaxCode?.Invoke() : (ownerTaxCode.Length == 0 ? null : ownerTaxCode);
+
         /// <summary>
         /// JSON của từng trang sản phẩm (trang đầu luôn có, kể cả khi HĐ không có hàng hóa).
-        /// Trả về null nếu thiếu khóa, chưa đăng nhập hoặc có trang lỗi (không trả dữ liệu thiếu trang). Kết quả lỗi không được cache.
+        /// Thứ tự: RAM → đĩa (nếu có kho và MST) → cổng thuế (chỉ khi allowPortal). Lấy đủ từ cổng thì lưu RAM và đĩa.
+        /// Trả về null nếu thiếu khóa, chưa đăng nhập, không có trong máy khi allowPortal=false, hoặc có trang lỗi
+        /// (không trả dữ liệu thiếu trang). Kết quả lỗi không được cache.
         /// </summary>
-        public async Task<IReadOnlyList<string>?> GetDetailPagesAsync(SearchResult invoice, CancellationToken ct = default)
+        /// <param name="forceRefresh">Bỏ qua RAM và đĩa, lấy lại từ cổng (vẫn lưu khi lấy đủ).</param>
+        /// <param name="ownerTaxCode">MST chủ dữ liệu trên đĩa; null = MST đang xem, <see cref="NoOwner"/> = không dùng đĩa.</param>
+        public Task<IReadOnlyList<string>?> GetDetailPagesAsync(SearchResult invoice, CancellationToken ct = default, bool allowPortal = true,
+            bool forceRefresh = false, string? ownerTaxCode = null) =>
+            GetCoreAsync(invoice, ct, allowPortal, forceRefresh, ResolveOwner(ownerTaxCode), null);
+
+        // pendingSaves != null: không ghi đĩa từng HĐ mà gom lại để người gọi ghi một lần cho cả lô
+        private async Task<IReadOnlyList<string>?> GetCoreAsync(SearchResult invoice, CancellationToken ct, bool allowPortal, bool forceRefresh,
+            string? own, List<(SearchResult Invoice, IReadOnlyList<string> Pages)>? pendingSaves)
         {
             ct.ThrowIfCancellationRequested();
             if (invoice == null || !invoice.HasLookupKeys()) return null;
 
             bool cacheable = !string.IsNullOrEmpty(invoice.Id);
-            if (cacheable && _cache.TryGetValue(invoice.Id, out var cached)) return cached;
+            if (!forceRefresh && cacheable && _cache.TryGetValue(invoice.Id, out var cached)) return cached;
+
+            if (!forceRefresh && _store != null && !string.IsNullOrEmpty(own))
+            {
+                try
+                {
+                    if (_store.TryGet(own, invoice, out var onDisk))
+                    {
+                        if (cacheable) _cache[invoice.Id] = onDisk;
+                        return onDisk;
+                    }
+                }
+                catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is ArgumentException || ex is UnauthorizedAccessException)
+                {
+                    _log($"⚠️ (Chi tiết HĐ) Không đọc được kho chi tiết trong máy: {ex.Message}");
+                }
+            }
+
+            if (!allowPortal) return null;
 
             if (string.IsNullOrEmpty(_getJwtToken()))
             {
@@ -92,14 +134,79 @@ namespace E_Tax
 
             if (!complete) return null;
             if (cacheable) _cache[invoice.Id] = pages;
+            if (_store != null && !string.IsNullOrEmpty(own))
+            {
+                if (pendingSaves != null)
+                {
+                    lock (pendingSaves) pendingSaves.Add((invoice, pages));
+                    return pages;
+                }
+                try
+                {
+                    _store.Save(own, invoice, pages);
+                }
+                catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is ArgumentException || ex is UnauthorizedAccessException)
+                {
+                    _log($"⚠️ (Chi tiết HĐ) Không lưu được chi tiết HĐ {invoice.So_hoa_don} vào máy: {ex.Message}");
+                }
+            }
             return pages;
+        }
+
+        /// <summary>Số HĐ có đủ khóa tra cứu nhưng chưa có chi tiết trong RAM lẫn trên đĩa (không gọi cổng).</summary>
+        public int CountMissing(IEnumerable<SearchResult> invoices)
+        {
+            string? own = _ownTaxCode?.Invoke();
+            int missing = 0;
+            foreach (var invoice in invoices)
+            {
+                if (invoice == null || !invoice.HasLookupKeys()) continue;
+                if (!string.IsNullOrEmpty(invoice.Id) && _cache.ContainsKey(invoice.Id)) continue;
+                try
+                {
+                    if (_store != null && !string.IsNullOrEmpty(own) && _store.Has(own, invoice)) continue;
+                }
+                catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is ArgumentException || ex is UnauthorizedAccessException)
+                {
+                    _log($"⚠️ (Chi tiết HĐ) Không đọc được kho chi tiết trong máy: {ex.Message}");
+                }
+                missing++;
+            }
+            return missing;
         }
 
         /// <summary>
         /// Tải chi tiết cho cả danh sách (song song có giới hạn). Kết quả trả theo đúng thứ tự danh sách.
         /// onCompleted(n) báo số HĐ đã xong, chạy trên SynchronizationContext của nơi gọi (UI thread).
         /// </summary>
-        public async Task<IReadOnlyList<IReadOnlyList<string>?>> PrefetchAsync(IReadOnlyList<SearchResult> invoices, Action<int>? onCompleted = null, CancellationToken ct = default)
+        public async Task<IReadOnlyList<IReadOnlyList<string>?>> PrefetchAsync(IReadOnlyList<SearchResult> invoices, Action<int>? onCompleted = null, CancellationToken ct = default, bool allowPortal = true,
+            bool forceRefresh = false, string? ownerTaxCode = null)
+        {
+            string? own = ResolveOwner(ownerTaxCode);
+            var pendingSaves = new List<(SearchResult Invoice, IReadOnlyList<string> Pages)>();
+            try
+            {
+                return await PrefetchCoreAsync(invoices, onCompleted, ct, allowPortal, forceRefresh, own, pendingSaves).ConfigureAwait(false);
+            }
+            finally
+            {
+                // Lưu một lần cho cả lô (mỗi file tháng ghi một lần), kể cả khi bị hủy giữa chừng
+                if (pendingSaves.Count > 0 && _store != null && !string.IsNullOrEmpty(own))
+                {
+                    try
+                    {
+                        _store.SaveMany(own, pendingSaves);
+                    }
+                    catch (Exception ex) when (ex is IOException || ex is InvalidDataException || ex is ArgumentException || ex is UnauthorizedAccessException)
+                    {
+                        _log($"⚠️ (Chi tiết HĐ) Không lưu được chi tiết {pendingSaves.Count} HĐ vào máy: {ex.Message}");
+                    }
+                }
+            }
+        }
+
+        private async Task<IReadOnlyList<IReadOnlyList<string>?>> PrefetchCoreAsync(IReadOnlyList<SearchResult> invoices, Action<int>? onCompleted, CancellationToken ct,
+            bool allowPortal, bool forceRefresh, string? own, List<(SearchResult Invoice, IReadOnlyList<string> Pages)> pendingSaves)
         {
             var context = SynchronizationContext.Current;
             int completed = 0;
@@ -116,7 +223,7 @@ namespace E_Tax
             {
                 try
                 {
-                    return await GetDetailPagesAsync(invoice, ct).ConfigureAwait(false);
+                    return await GetCoreAsync(invoice, ct, allowPortal, forceRefresh, own, pendingSaves).ConfigureAwait(false);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -147,6 +254,8 @@ namespace E_Tax
             for (int attempt = 0; ; attempt++)
             {
                 bool canRetry = attempt < _retryDelays.Length;
+                TimeSpan wait = canRetry ? _retryDelays[attempt] : TimeSpan.Zero;
+                await _gate.WaitAsync(ct).ConfigureAwait(false);
                 await _throttle.WaitAsync(ct).ConfigureAwait(false);
                 try
                 {
@@ -162,7 +271,13 @@ namespace E_Tax
                         _log($"❌ (Chi tiết HĐ) Lỗi API {label}: {status} {response.StatusCode} - {Truncate(body)}");
                         return null;
                     }
-                    _log($"⚠️ (Chi tiết HĐ) {label} trả {status}, thử lại lần {attempt + 1}...");
+                    if (status == (int)HttpStatusCode.TooManyRequests)
+                    {
+                        // Cổng báo quá tải: cả các request chi tiết song song cùng dừng chờ, tôn trọng Retry-After
+                        wait = RateLimitGate.DelayFor(attempt, response, _retryDelays, DateTime.UtcNow);
+                        _gate.PauseFor(wait);
+                    }
+                    _log($"⚠️ (Chi tiết HĐ) {label} trả {status}, chờ {Math.Ceiling(wait.TotalSeconds)} giây rồi thử lại lần {attempt + 1}...");
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -187,7 +302,7 @@ namespace E_Tax
                     _throttle.Release();
                 }
 
-                await Task.Delay(_retryDelays[attempt], ct).ConfigureAwait(false);
+                await Task.Delay(wait, ct).ConfigureAwait(false);
             }
         }
 

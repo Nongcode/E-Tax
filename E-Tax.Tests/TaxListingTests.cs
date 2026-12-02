@@ -226,6 +226,9 @@ namespace E_Tax.Tests
         {
             Assert.Contains("2", TaxListing.ExportBlockReason(2));
             Assert.Null(TaxListing.ExportBlockReason(0));
+            // Tìm kiếm không gọi cổng nữa: cách sửa là Đồng bộ kèm chi tiết, không phải "tìm kiếm lại"
+            Assert.Contains("Đồng bộ", TaxListing.ExportBlockReason(2));
+            Assert.DoesNotContain("tìm kiếm lại", TaxListing.ExportBlockReason(2), StringComparison.OrdinalIgnoreCase);
         }
     }
 }
