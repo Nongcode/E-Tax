@@ -8,7 +8,12 @@ namespace E_Tax
     /// </summary>
     internal static class InvoiceJson
     {
-        public static readonly JsonSerializerOptions Options = new JsonSerializerOptions { PropertyNameCaseInsensitive = true };
+        public static readonly JsonSerializerOptions Options = new JsonSerializerOptions
+        {
+            PropertyNameCaseInsensitive = true,
+            // Cổng đôi khi trả số dạng chuỗi ("shdon":"69245")
+            NumberHandling = System.Text.Json.Serialization.JsonNumberHandling.AllowReadingFromString,
+        };
 
         /// <summary>
         /// Thứ tự và tiêu đề cột khi xuất Excel chi tiết hàng hóa.

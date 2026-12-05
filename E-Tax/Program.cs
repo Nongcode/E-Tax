@@ -43,7 +43,9 @@ namespace E_Tax
                 MessageBox.Show("E-Tax đang chạy. Hãy dùng cửa sổ đã mở.", "E-Tax", MessageBoxButtons.OK, MessageBoxIcon.Information);
                 return;
             }
-            Application.Run(new Form1());
+            // Branch feat/v2-webview2: chạy giao diện WebView2 mới
+            // Để chạy giao diện cũ: switch sang branch feat/v1-desktop
+            Application.Run(new FormV2());
         }
     }
 }

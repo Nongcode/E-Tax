@@ -12,6 +12,9 @@ namespace E_Tax
     {
         /// <summary>Nút "Đồng bộ" (dựng bằng code, đặt cạnh Tìm kiếm ở cả 4 kiểu giao diện).</summary>
         private readonly Button btnDongBo = new() { Name = "btnDongBo", Text = "Đồng bộ" };
+        /// <summary>Nút "VinInvoice" — đồng bộ hóa đơn bán ra từ hệ thống Viettel.</summary>
+        private readonly Button btnVinInvoice = new() { Name = "btnVinInvoice", Text = "VinInvoice" };
+        private readonly VinInvoiceCredentialStore _vinCred = new(VinInvoiceCredentialStore.DefaultPath);
 
         /// <summary>Dòng báo dưới bảng: mốc đồng bộ, khoảng ngày chưa đồng bộ đủ, số HĐ thiếu chi tiết.</summary>
         private readonly Label _syncNotice = new()
@@ -35,11 +38,15 @@ namespace E_Tax
         private void InitSyncUi()
         {
             btnDongBo.Click += btnDongBo_Click;
+            btnVinInvoice.Click += async (_, _) => await RunFlowAsync("VinInvoice", btnVinInvoice_RunAsync);
             _syncNotice.Font = UiTheme.BaseFont;
             _ddCompany = new ToolStripDropDownButton
             {
-                Name = "ddCompany", Text = "DN: chưa chọn", ShowDropDownArrow = true, ForeColor = lblStatusUser.ForeColor,
-                ToolTipText = "Doanh nghiệp (MST) đang xem"
+                Name = "ddCompany", Text = "chưa chọn", ShowDropDownArrow = true,
+                Image = RibbonIcons.Get("building", 14, UiTheme.Primary),
+                ImageScaling = ToolStripItemImageScaling.None,
+                ForeColor = lblStatusUser.ForeColor,
+                ToolTipText = "Doanh nghiệp (MST) đang xem — click để chọn hoặc thêm mới"
             };
             _ddCompany.DropDownItems.Add(new ToolStripMenuItem("…") { Enabled = false }); // có mục thì mũi tên mới mở được
             _ddCompany.DropDownOpening += (_, _) => FillCompanyMenu();
@@ -94,14 +101,32 @@ namespace E_Tax
             if (list.Count == 0)
             {
                 _ddCompany.DropDownItems.Add(new ToolStripMenuItem("Chưa có dữ liệu — bấm Đồng bộ") { Enabled = false });
-                return;
             }
-            foreach (string mst in list)
+            else
             {
-                var item = new ToolStripMenuItem(mst == _portalTaxCode ? $"{mst}  (cổng thuế)" : mst) { Checked = mst == _currentTaxCode };
-                item.Click += (_, _) => ChooseCompany(mst);
-                _ddCompany.DropDownItems.Add(item);
+                foreach (string mst in list)
+                {
+                    var item = new ToolStripMenuItem(mst == _portalTaxCode ? $"{mst}  (cổng thuế)" : mst)
+                    {
+                        Checked = mst == _currentTaxCode,
+                        Font = mst == _currentTaxCode
+                            ? new System.Drawing.Font(statusBar.Font, System.Drawing.FontStyle.Bold)
+                            : statusBar.Font
+                    };
+                    item.Click += (_, _) => ChooseCompany(mst);
+                    _ddCompany.DropDownItems.Add(item);
+                }
             }
+
+            _ddCompany.DropDownItems.Add(new ToolStripSeparator());
+            var addNew = new ToolStripMenuItem("Doanh nghiệp mới…")
+            {
+                Image = RibbonIcons.Get("plus-circle", 14, UiTheme.Primary),
+                ImageScaling = ToolStripItemImageScaling.None,
+                ToolTipText = "Xóa màn hình hiện tại, đăng xuất cổng thuế để đồng bộ doanh nghiệp khác"
+            };
+            addNew.Click += (_, _) => ClearForNewCompany();
+            _ddCompany.DropDownItems.Add(addNew);
         }
 
         private void ChooseCompany(string mst)
@@ -127,6 +152,24 @@ namespace E_Tax
             AppendLog($"ℹ️ Chuyển sang doanh nghiệp {mst}.");
         }
 
+        /// <summary>Xóa màn hình và đăng xuất cổng thuế để sẵn sàng đồng bộ doanh nghiệp hoàn toàn mới.</summary>
+        private void ClearForNewCompany()
+        {
+            if (_gate.IsBusy)
+            {
+                MessageBox.Show(this, "Đang có tác vụ chạy, hãy chờ xong rồi thêm doanh nghiệp mới.", "Doanh nghiệp mới", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                return;
+            }
+            _currentTaxCode = null;
+            _prefs.LastTaxCode = null;
+            SavePrefs();
+            ClearSearchData();
+            ClearStoredSession();
+            UpdatePortalUi();
+            ShowStatusMessage("Màn hình đã xóa. Bấm Đồng bộ để đăng nhập và lấy dữ liệu doanh nghiệp mới.", Color.SeaGreen, 8000);
+            AppendLog("ℹ️ Đã xóa màn hình để thêm doanh nghiệp mới.");
+        }
+
         /// <summary>Ghi nhận tài khoản của phiên cổng (đăng nhập mới hoặc khôi phục). Không bao giờ giữ mật khẩu.</summary>
         private void SetPortalSession(string username)
         {
@@ -143,7 +186,7 @@ namespace E_Tax
                 ? "Cổng thuế: " + (_portalUsername.Length > 0 ? _portalUsername : "đã đăng nhập")
                 : "Cổng thuế: chưa đăng nhập";
             lblLogout.Visible = hasSession;
-            if (_ddCompany != null) _ddCompany.Text = "DN: " + (_currentTaxCode ?? "chưa chọn");
+            if (_ddCompany != null) _ddCompany.Text = _currentTaxCode ?? "chưa chọn";
             panelSearch.Controls.Find("appBar", false).FirstOrDefault()?.Invalidate();
         }
 
@@ -784,6 +827,129 @@ namespace E_Tax
                 rejected ? "Đồng bộ dừng (hết phiên cổng thuế)" : cancelled ? "Đã hủy đồng bộ" : bad ? "Đồng bộ xong (có lỗi)" : "Đồng bộ xong",
                 MessageBoxButtons.OK, bad ? MessageBoxIcon.Warning : MessageBoxIcon.Information);
         }
+
+        // ───────── VinInvoice sync ─────────
+
+        private async Task btnVinInvoice_RunAsync()
+        {
+            DateTime from = dtpFromDate.Value.Date;
+            DateTime to = dtpToDate.Value.Date;
+            if (from > to)
+            {
+                MessageBox.Show("Ngày bắt đầu không thể lớn hơn ngày kết thúc.", "Lỗi nhập liệu", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                return;
+            }
+
+            var cred = _vinCred.Load();
+            if (cred == null)
+            {
+                cred = PromptVinCredentials(null, null);
+                if (cred == null) return;
+                _vinCred.Save(cred.Value.username, cred.Value.password);
+            }
+
+            using var client = new VinInvoiceClient();
+            var modal = ProcessingForm.ShowFor(this);
+            using var flowCts = CancellationTokenSource.CreateLinkedTokenSource(modal.CancellationToken);
+            var ct = flowCts.Token;
+            try
+            {
+                modal.UpdateStatus("Đang đăng nhập VinInvoice…");
+                bool ok = await client.LoginAsync(cred.Value.username, cred.Value.password, ct).ConfigureAwait(false);
+                if (!ok)
+                {
+                    modal.Close();
+                    // Credentials sai: hỏi lại rồi lưu mới
+                    var newCred = PromptVinCredentials(cred.Value.username, "Đăng nhập thất bại. Kiểm tra lại tài khoản/mật khẩu.");
+                    if (newCred == null) return;
+                    _vinCred.Save(newCred.Value.username, newCred.Value.password);
+                    ShowStatusMessage("VinInvoice: đăng nhập thất bại.", Color.OrangeRed, 5000);
+                    return;
+                }
+
+                string? mst = client.TenantTaxCode;
+                if (string.IsNullOrEmpty(mst) || !LocalInvoiceStore.IsValidTaxCode(mst))
+                {
+                    modal.Close();
+                    MessageBox.Show(this, $"MST doanh nghiệp từ VinInvoice là \"{mst}\" — không hợp lệ, không thể lưu hóa đơn.",
+                        "VinInvoice", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    return;
+                }
+
+                modal.UpdateStatus("Đang lấy danh sách hóa đơn từ VinInvoice…");
+                List<VinInvoiceItem> items = await client.GetSoldInvoicesAsync(
+                    from.ToUniversalTime(), to.Date.AddDays(1).ToUniversalTime().AddSeconds(-1),
+                    onProgress: (got, total) => modal.UpdateStatus($"VinInvoice: đã lấy {got}/{total} HĐ…"),
+                    ct: ct).ConfigureAwait(false);
+
+                var results = items.Select(VinInvoiceClient.ToSearchResult).ToList();
+                modal.UpdateStatus($"Đang lưu {results.Count} HĐ VinInvoice vào máy…");
+                bool stored = await StoreInvoicesAsync(results, mst).ConfigureAwait(false);
+                modal.Close();
+
+                if (_currentTaxCode != mst) SwitchCompany(mst);
+                ResetFilterInputs();
+                BindMainGrid(results);
+                UpdateInvoiceSummary(results);
+                ComposeSyncNotice();
+                AppendLog($"✅ VinInvoice: đồng bộ {results.Count} HĐ bán ra ({mst}) từ {from:dd/MM/yyyy} đến {to:dd/MM/yyyy}.");
+                MessageBox.Show(this,
+                    $"• {results.Count} hóa đơn bán ra từ VinInvoice\n" +
+                    $"• Doanh nghiệp: {client.CompanyName} ({mst})\n" +
+                    (stored ? "" : "\n⚠️ Không lưu được vào máy, xem log."),
+                    "VinInvoice — Đồng bộ xong", MessageBoxButtons.OK,
+                    stored ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+            }
+            catch (OperationCanceledException)
+            {
+                AppendLog("ℹ️ VinInvoice: đã hủy.");
+            }
+            catch (Exception ex)
+            {
+                modal.Close();
+                AppendLog($"❌ VinInvoice lỗi: {ex.Message}");
+                MessageBox.Show(this, $"Lỗi khi lấy dữ liệu VinInvoice:\n{ex.Message}", "VinInvoice", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+        }
+
+        /// <summary>Dialog nhỏ nhập tài khoản VinInvoice, trả về null nếu hủy.</summary>
+        private (string username, string password)? PromptVinCredentials(string? defaultUser, string? errorMessage)
+        {
+            using var dlg = new Form
+            {
+                Text = "Tài khoản VinInvoice (Viettel)",
+                Width = 360, Height = errorMessage != null ? 230 : 200,
+                FormBorderStyle = FormBorderStyle.FixedDialog,
+                MaximizeBox = false, MinimizeBox = false,
+                StartPosition = FormStartPosition.CenterParent,
+                Font = UiTheme.BaseFont,
+            };
+            int y = 12;
+            if (errorMessage != null)
+            {
+                var lbl = new Label { Text = errorMessage, Left = 12, Top = y, Width = 320, Height = 30, ForeColor = Color.OrangeRed };
+                dlg.Controls.Add(lbl);
+                y += 34;
+            }
+            var lblU = new Label { Text = "Tài khoản (MST):", Left = 12, Top = y, Width = 130, Height = 20 };
+            var txtU = new TextBox { Left = 148, Top = y - 2, Width = 185, Text = defaultUser ?? "" };
+            y += 28;
+            var lblP = new Label { Text = "Mật khẩu:", Left = 12, Top = y, Width = 130, Height = 20 };
+            var txtP = new TextBox { Left = 148, Top = y - 2, Width = 185, UseSystemPasswordChar = true };
+            y += 28;
+            var lblNote = new Label { Text = "Thông tin chỉ lưu trên máy này (mã hóa DPAPI).", Left = 12, Top = y, Width = 320, Height = 20, ForeColor = Color.Gray };
+            y += 28;
+            var btnOk = new Button { Text = "Đăng nhập", DialogResult = DialogResult.OK, Left = 148, Top = y, Width = 100 };
+            var btnCancel = new Button { Text = "Hủy", DialogResult = DialogResult.Cancel, Left = 258, Top = y, Width = 75 };
+            dlg.Controls.AddRange(new Control[] { lblU, txtU, lblP, txtP, lblNote, btnOk, btnCancel });
+            dlg.AcceptButton = btnOk;
+            dlg.CancelButton = btnCancel;
+            if (dlg.ShowDialog(this) != DialogResult.OK) return null;
+            if (string.IsNullOrWhiteSpace(txtU.Text) || string.IsNullOrWhiteSpace(txtP.Text)) return null;
+            return (txtU.Text.Trim(), txtP.Text);
+        }
+
+        // ───────── Ghi mốc ─────────
 
         /// <summary>Ghi mốc cho từng loại. sync.json hỏng thì cách ly (đổi tên .corrupt, không xóa) rồi ghi lại. Trả về câu báo lỗi hoặc null.</summary>
         private string? RecordSync(string own, IReadOnlyList<string> labels, DateTime from, DateTime to)

@@ -9,13 +9,35 @@ namespace E_Tax
 
     internal static class InvoiceFilter
     {
-        public static List<SearchResult> Apply(IEnumerable<SearchResult> source, InvoiceFilterCriteria c, Func<string, string> getNote)
+        /// <param name="columnFilters">key = tên cột DataGridView, value = text lọc (Contains, không dấu).</param>
+        public static List<SearchResult> Apply(IEnumerable<SearchResult> source, InvoiceFilterCriteria c, Func<string, string> getNote,
+            Dictionary<string, string>? columnFilters = null)
         {
             string number = (c.InvoiceNumber ?? "").Trim();
             string supplier = Normalize((c.Supplier ?? "").Trim());
             string type = (c.InvoiceTypeLabel ?? "").Trim();
             bool filterNumber = number.Length > 0;
             bool numberValid = int.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out int numberValue);
+
+            // Pre-normalize column filters
+            var colFilters = new List<(Func<SearchResult, string> get, string needle)>();
+            if (columnFilters != null)
+            {
+                foreach (var kv in columnFilters)
+                {
+                    string needle = Normalize(kv.Value);
+                    if (needle.Length == 0) continue;
+                    Func<SearchResult, string>? get = kv.Key switch
+                    {
+                        "colDgvMST"      => r => Normalize(r.Ma_so_thue),
+                        "colDgvKHHoaDon" => r => Normalize(r.Ky_hieu_hoa_don),
+                        "colDgvSoHoaDon" => r => r.So_hoa_don?.ToString() ?? "",
+                        "colDgvThongTinHD" => r => Normalize(r.Thong_tin_hoa_don),
+                        _ => null
+                    };
+                    if (get != null) colFilters.Add((get, needle));
+                }
+            }
 
             var result = new List<SearchResult>();
             foreach (var item in source)
@@ -26,6 +48,14 @@ namespace E_Tax
                     !Normalize(item.Thong_tin_hoa_don).Contains(supplier, StringComparison.Ordinal)) continue;
                 if (type.Length > 0 && !string.Equals(item.Loai_hoa_don, type, StringComparison.Ordinal)) continue;
                 if (c.OnlyWithNotes && string.IsNullOrWhiteSpace(getNote(item.Id ?? ""))) continue;
+
+                bool passCol = true;
+                foreach (var (get, needle) in colFilters)
+                {
+                    if (!get(item).Contains(needle, StringComparison.Ordinal)) { passCol = false; break; }
+                }
+                if (!passCol) continue;
+
                 result.Add(item);
             }
             return result;

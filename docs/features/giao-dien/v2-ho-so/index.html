@@ -1,0 +1,142 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Mô phỏng — Màn chào và hồ sơ (E-Tax v2)</title>
+<style>
+  :root { --navy:#0e1236; --accent:#3b82f6; --accent-h:#2563eb; --text:#111827; --muted:#6b7280; --border:#e5e8ed; --bg:#f0f2f5; }
+  * { box-sizing:border-box; margin:0; padding:0; }
+  body { font-family:'Segoe UI',system-ui,sans-serif; font-size:13px; color:var(--text); background:#d9dde4; padding:24px; }
+  h2.cap { font-size:13px; font-weight:600; color:#374151; margin:28px 0 8px; }
+  h2.cap:first-child { margin-top:0; }
+  .frame { width:1100px; border-radius:10px; overflow:hidden; box-shadow:0 10px 30px rgba(0,0,0,.18); background:#fff; }
+
+  /* Welcome */
+  .welcome { display:grid; grid-template-columns:1.1fr 1fr; height:600px; }
+  .hero { background:radial-gradient(120% 90% at 0% 0%, #1e2a6b 0%, var(--navy) 55%, #090c26 100%); color:#fff; padding:64px 56px; display:flex; flex-direction:column; justify-content:center; gap:22px; position:relative; overflow:hidden; }
+  .hero::after { content:''; position:absolute; right:-120px; bottom:-120px; width:360px; height:360px; border-radius:50%; background:rgba(59,130,246,.18); filter:blur(10px); }
+  .brand { font-size:44px; font-weight:800; letter-spacing:-1px; }
+  .brand span { color:#60a5fa; }
+  .slogan { font-size:22px; line-height:1.4; font-weight:600; max-width:420px; }
+  .slogan em { font-style:normal; color:#93c5fd; }
+  .points { list-style:none; display:flex; flex-direction:column; gap:10px; color:#c7d2fe; font-size:14px; }
+  .points li::before { content:'✓'; display:inline-flex; align-items:center; justify-content:center; width:20px; height:20px; margin-right:10px; border-radius:50%; background:rgba(96,165,250,.18); color:#93c5fd; font-size:11px; font-weight:700; }
+  .ver { position:absolute; left:56px; bottom:24px; font-size:11px; color:#6b7bb8; }
+
+  .pick { padding:56px 48px; display:flex; flex-direction:column; gap:14px; background:#f7f8fa; }
+  .pick h3 { font-size:20px; font-weight:700; }
+  .pick .sub { color:var(--muted); margin-top:-8px; margin-bottom:6px; }
+  .card { display:flex; align-items:center; gap:14px; padding:14px 16px; border-radius:10px; background:#fff; border:1.5px solid var(--border); cursor:pointer; transition:.12s; }
+  .card:hover { border-color:#bfdbfe; }
+  .card.sel { border-color:var(--accent); box-shadow:0 0 0 3px rgba(59,130,246,.14); }
+  .ava { width:40px; height:40px; border-radius:10px; display:flex; align-items:center; justify-content:center; font-weight:700; font-size:15px; color:#fff; flex-shrink:0; }
+  .c1 { background:#3b82f6; } .c2 { background:#0d9488; } .c3 { background:#7c3aed; }
+  .info { flex:1; min-width:0; }
+  .nm { font-weight:600; font-size:14px; }
+  .meta { color:var(--muted); font-size:12px; margin-top:2px; }
+  .chip { display:inline-block; padding:1px 7px; border-radius:999px; background:rgba(37,99,235,.1); color:#1d4ed8; font-size:11px; font-weight:600; margin-left:4px; }
+  .chip.v { background:rgba(13,148,136,.1); color:#0f766e; }
+  .more { color:#9ca3af; font-size:18px; padding:0 4px; }
+  .enter { color:var(--accent); font-size:11px; font-weight:600; }
+  .new { border:1.5px dashed #c7ccd6; background:transparent; justify-content:center; color:#4b5563; font-weight:600; }
+  .new:hover { border-color:var(--accent); color:var(--accent); }
+  .hint { color:#9ca3af; font-size:11px; margin-top:auto; }
+
+  /* Main header + status bar */
+  .hdr { height:52px; background:var(--navy); display:flex; align-items:center; gap:10px; padding:0 16px; color:#fff; }
+  .logo { font-weight:800; font-size:17px; margin-right:8px; }
+  .hb { height:32px; padding:0 12px; border-radius:7px; display:inline-flex; align-items:center; gap:6px; font-size:13px; color:#cbd5e1; }
+  .hb.p { background:var(--accent); color:#fff; font-weight:600; }
+  .sp { flex:1; }
+  .user { height:34px; padding:0 10px 0 6px; border-radius:8px; background:rgba(255,255,255,.08); border:1px solid #263351; display:flex; align-items:center; gap:8px; color:#fff; font-weight:600; }
+  .user .ua { width:24px; height:24px; border-radius:6px; background:#3b82f6; display:flex; align-items:center; justify-content:center; }
+  .menu { position:absolute; right:16px; top:56px; width:230px; background:#151b46; border:1px solid #263351; border-radius:10px; padding:6px; color:#e2e8f0; box-shadow:0 12px 30px rgba(0,0,0,.35); }
+  .menu .lb { font-size:11px; color:#8391c9; padding:6px 10px 4px; }
+  .menu div.it { padding:8px 10px; border-radius:6px; }
+  .menu div.it:hover { background:rgba(255,255,255,.06); }
+  .menu .sep { height:1px; background:#263351; margin:4px 0; }
+  .menu .warn { color:#fbbf24; }
+  .body { height:230px; background:var(--bg); position:relative; }
+  .sb { height:30px; border-top:1px solid var(--border); background:#fff; display:flex; align-items:center; gap:14px; padding:0 14px; color:var(--muted); font-size:12px; }
+  .src { margin-left:auto; display:flex; align-items:center; gap:6px; padding:2px 10px; border-radius:999px; border:1px solid var(--border); color:#374151; font-weight:600; }
+  .dot { width:7px; height:7px; border-radius:50%; background:#16a34a; }
+  .note { margin-top:8px; color:#4b5563; font-size:12px; max-width:1100px; }
+</style>
+</head>
+<body>
+
+<h2 class="cap">1. Màn chào + chọn hồ sơ (luôn hiện khi mở app, hồ sơ cũ chọn sẵn)</h2>
+<div class="frame">
+  <div class="welcome">
+    <div class="hero">
+      <div class="brand">E<span>-</span>Tax</div>
+      <div class="slogan">Đồng bộ, tra cứu, kê khai hóa đơn —<br><em>nhanh, gọn, chính xác.</em></div>
+      <ul class="points">
+        <li>Đồng bộ hóa đơn từ cổng Tổng cục Thuế, VinInvoice</li>
+        <li>Lưu trên máy, mở lại không cần mạng</li>
+        <li>Xuất Excel, in PDF, tải hóa đơn gốc</li>
+      </ul>
+      <div class="ver">E-Tax v2.0</div>
+    </div>
+    <div class="pick">
+      <h3>Chọn hồ sơ</h3>
+      <div class="sub">Mỗi hồ sơ giữ dữ liệu và phiên đăng nhập riêng.</div>
+      <div class="card sel">
+        <div class="ava c1">CA</div>
+        <div class="info">
+          <div class="nm">Công ty CP Công nghệ A</div>
+          <div class="meta">0109825288 <span class="chip">Tổng cục Thuế</span> · đồng bộ 15:06 hôm nay</div>
+        </div>
+        <span class="enter">Enter ↵</span>
+        <span class="more">⋯</span>
+      </div>
+      <div class="card">
+        <div class="ava c2">QH</div>
+        <div class="info">
+          <div class="nm">CP TM DV Quỳnh Hoa Craft</div>
+          <div class="meta">0110443702 <span class="chip">Tổng cục Thuế</span> · đồng bộ 03/12/2026</div>
+        </div>
+        <span class="more">⋯</span>
+      </div>
+      <div class="card">
+        <div class="ava c3">HS</div>
+        <div class="info">
+          <div class="nm">Hồ sơ mới</div>
+          <div class="meta">Chưa gắn tài khoản · bấm Đồng bộ để đăng nhập</div>
+        </div>
+        <span class="more">⋯</span>
+      </div>
+      <div class="card new">+ Tạo hồ sơ mới</div>
+      <div class="hint">⋯ trên mỗi thẻ: Đổi tên · Xóa hồ sơ (dữ liệu trên máy giữ nguyên)</div>
+    </div>
+  </div>
+</div>
+
+<h2 class="cap">2. Màn chính — menu hồ sơ góc trên phải, nguồn dữ liệu góc dưới phải</h2>
+<div class="frame" style="position:relative">
+  <div class="hdr">
+    <span class="logo">E-Tax</span>
+    <span class="hb">Tháng 12 · 2026</span>
+    <span class="hb p">⌕ Tìm kiếm</span>
+    <span class="hb">↻ Đồng bộ</span>
+    <span class="sp"></span>
+    <span class="user"><span class="ua">👤</span> Công ty CP Công nghệ A ▾</span>
+  </div>
+  <div class="body">
+    <div class="menu">
+      <div class="lb">0109825288 · phiên đến 17:41 05/12</div>
+      <div class="it">⇄ Đổi hồ sơ</div>
+      <div class="it">Đăng xuất cổng thuế</div>
+      <div class="sep"></div>
+      <div class="it warn">Xóa dữ liệu cục bộ</div>
+    </div>
+  </div>
+  <div class="sb">
+    <span>Tổng: 37</span><span>Đã chọn: 0</span>
+    <span class="src"><span class="dot"></span> Tổng cục Thuế ▾</span>
+  </div>
+</div>
+<p class="note">Bấm chip "Tổng cục Thuế ▾" để chuyển sang VinInvoice. Đăng nhập bằng MST khác MST hồ sơ đang gắn → app hỏi trước khi chuyển.</p>
+
+</body>
+</html>

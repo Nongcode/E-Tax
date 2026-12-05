@@ -65,6 +65,7 @@ namespace E_Tax
         private SearchScope _lastSearchScope;
         /// <summary>Cảnh báo thiếu hóa đơn so với tổng cổng thuế báo của lần tìm kiếm gần nhất.</summary>
         private IReadOnlyList<string> _lastSearchWarnings = Array.Empty<string>();
+        private DgvFilterRow? _mainFilterRow;
 
         public Form1()
         {
@@ -319,14 +320,100 @@ namespace E_Tax
         private void StyleMainGrid()
         {
             UiTheme.StyleGrid(dgvMain);
-            // Chọn cả dòng: nút In pdf vốn đọc SelectedRows để in nhiều hóa đơn
             dgvMain.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+            dgvMain.MultiSelect = true;
+
+            // Click ô checkbox → toggle row selection
+            dgvMain.CellContentClick += (_, e) =>
+            {
+                if (e.RowIndex < 0 || e.ColumnIndex != dgvMain.Columns["colDgvCheck"].Index) return;
+                dgvMain.CommitEdit(DataGridViewDataErrorContexts.Commit);
+                bool chk = dgvMain.Rows[e.RowIndex].Cells["colDgvCheck"].Value is true;
+                dgvMain.Rows[e.RowIndex].Selected = chk;
+            };
+
+            // Click header checkbox → chọn/bỏ chọn tất cả
+            dgvMain.ColumnHeaderMouseClick += (_, e) =>
+            {
+                if (e.ColumnIndex != dgvMain.Columns["colDgvCheck"].Index) return;
+                bool anyUnchecked = dgvMain.Rows.Cast<DataGridViewRow>()
+                    .Any(r => r.Cells["colDgvCheck"].Value is not true);
+                foreach (DataGridViewRow row in dgvMain.Rows)
+                    row.Cells["colDgvCheck"].Value = anyUnchecked;
+                if (anyUnchecked) dgvMain.SelectAll(); else dgvMain.ClearSelection();
+            };
+
+            // Sync checkbox khi selection thay đổi (Ctrl+Click, click dòng, v.v.)
+            dgvMain.SelectionChanged += (_, _) =>
+            {
+                foreach (DataGridViewRow row in dgvMain.Rows)
+                    row.Cells["colDgvCheck"].Value = row.Selected;
+            };
+
             colDgvThongTinHD.MinimumWidth = 200;
             colDgvThongTinHD.AutoSizeMode = DataGridViewAutoSizeColumnMode.Fill;
             foreach (var column in new[] { colDgvTienChuaThue, colDgvTienThue, colDgvTongTien })
             {
                 column.DefaultCellStyle.Format = "#,##0";
                 column.DefaultCellStyle.Alignment = DataGridViewContentAlignment.MiddleRight;
+            }
+
+            // DgvFilterRow tự add vào dgvMain.Controls và extend ColumnHeadersHeight
+            _mainFilterRow = new DgvFilterRow(dgvMain, new[]
+            {
+                "colDgvMST", "colDgvKHHoaDon", "colDgvSoHoaDon", "colDgvThongTinHD"
+            });
+            _mainFilterRow.FilterChanged += (_, _) => ApplyColumnFilters();
+
+            // Nhấp đúp dòng → mở panel chi tiết bên phải (split view)
+            dgvMain.CellDoubleClick += (_, e) =>
+            {
+                if (e.RowIndex < 0 || _splitMain == null) return;
+                ShowInvoiceDetail(e.RowIndex);
+            };
+        }
+
+        private void ShowInvoiceDetail(int rowIndex)
+        {
+            if (_splitMain == null || _detailPanel == null) return;
+            if (dgvMain.Rows[rowIndex].DataBoundItem is not SearchResult item) return;
+
+            // Populate fields
+            var fields = _detailPanel.Controls.Find("detailFields", false).FirstOrDefault() as Panel;
+            var lblTitle = _detailPanel.Controls.Find("lblDetailTitle", false).FirstOrDefault() as Label;
+            if (lblTitle != null)
+                lblTitle.Text = $"HĐ {item.Ky_hieu_hoa_don ?? ""}-{item.So_hoa_don}";
+
+            if (fields != null)
+            {
+                fields.Controls.Clear();
+                var rows = new (string Label, string Value)[]
+                {
+                    ("MST người bán", item.Ma_so_thue ?? ""),
+                    ("Thông tin HĐ", item.Thong_tin_hoa_don ?? ""),
+                    ("Ngày lập", item.Ngay_lap ?? ""),
+                    ("Tiền chưa thuế", item.Tong_tien_chua_thue?.ToString("N0") ?? ""),
+                    ("Tiền thuế", item.Tong_tien_thue?.ToString("N0") ?? ""),
+                    ("Tổng tiền", item.Tong_tien_thanh_toan?.ToString("N0") ?? ""),
+                    ("Trạng thái", item.Trang_thai_hoa_don?.ToString() ?? ""),
+                };
+                int y = 0;
+                foreach (var (lbl, val) in rows)
+                {
+                    var lblF = new Label { Text = lbl + ":", ForeColor = UiTheme.MutedText, Font = UiTheme.BaseFont, AutoSize = false, Width = 120, Height = 22, Location = new System.Drawing.Point(0, y) };
+                    var valF = new Label { Text = val, ForeColor = UiTheme.Text, Font = UiTheme.BaseFont, AutoSize = false, Width = 180, Height = 22, Location = new System.Drawing.Point(124, y) };
+                    fields.Controls.AddRange(new Control[] { lblF, valF });
+                    y += 24;
+                }
+                fields.Height = y;
+            }
+
+            if (_splitMain.Panel2Collapsed)
+            {
+                // SplitterDistance: 2/3 chiều rộng cho danh sách
+                int w = _splitMain.Width;
+                _splitMain.SplitterDistance = Math.Max(400, w - 420);
+                _splitMain.Panel2Collapsed = false;
             }
         }
 
@@ -1348,6 +1435,19 @@ namespace E_Tax
             txtLocNCC.Clear();
             cboLocLoai.SelectedIndex = 0;
             chkChiCoGhiChu.Checked = false;
+            _mainFilterRow?.ClearAll();
+        }
+
+        private void ApplyColumnFilters()
+        {
+            if (_latestResults == null || _latestResults.Count == 0) return;
+            var colFilters = _mainFilterRow?.GetFilters();
+            string? typeLabel = cboLocLoai.SelectedIndex > 0 ? cboLocLoai.SelectedItem?.ToString() : null;
+            var criteria = new InvoiceFilterCriteria(txtLocSoHD.Text, txtLocNCC.Text, typeLabel, chkChiCoGhiChu.Checked);
+            var filtered = InvoiceFilter.Apply(_latestResults, criteria, id => _notes.Get(id), colFilters);
+            BindMainGrid(filtered);
+            if (filtered.Count == 0)
+                UpdateInvoiceSummary(filtered);
         }
 
         private void btnRightSearch_Click(object sender, EventArgs e)

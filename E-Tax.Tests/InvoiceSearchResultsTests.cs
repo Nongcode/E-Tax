@@ -98,5 +98,42 @@ namespace E_Tax.Tests
         [InlineData("not json", false)]
         public void IsEndOfResults(string json, bool expected) =>
             Assert.Equal(expected, InvoiceSearchResults.IsEndOfResults(json));
+
+        // Trang 2 mua vào 11/2026 bị coi là lỗi dù HTTP 200 và có "datas": dữ liệu cổng lệch kiểu so với model
+        [Fact]
+        public void ParsePage_ToleratesMismatchedFieldTypes()
+        {
+            const string json = """
+                {"datas":[{"id":123,"nbmst":101526991,"khmshdon":"1","khhdon":"C26TRD","shdon":"69245",
+                  "tdlap":"2026-11-05T17:00:00Z","nbten":"A","tgtcthue":"1000","tgtthue":100.5,
+                  "thttlphi":[{"tlphi":"Phí","tphi":5}],"tgtttbso":1100,"dvtte":"VND","tthai":"1",
+                  "kqcht":0,"nmdchi":{"x":1},"ttcktmai":null}],
+                 "total":101,"state":"abc","time":12345678901}
+                """;
+
+            var (items, isEnd, failed) = InvoiceSearchResults.ParsePage(json);
+
+            Assert.False(failed);
+            Assert.False(isEnd);
+            var inv = Assert.Single(items!);
+            Assert.Equal("123", inv.Id);
+            Assert.Equal("101526991", inv.Ma_so_thue);
+            Assert.Equal(1, inv.Ky_hieu_ma_so);
+            Assert.Equal(69245, inv.So_hoa_don);
+            Assert.Equal(1000m, inv.Tong_tien_chua_thue);
+            Assert.Equal(1, inv.Trang_thai_hoa_don);
+            Assert.Equal("0", inv.Ket_qua_kiem_tra_hoa_don);
+            Assert.Null(inv.Thong_tin_lien_quan);
+            Assert.Equal(new decimal?[] { 5m }, inv.Tong_tien_phi);
+        }
+
+        [Fact]
+        public void ParseError_ReportsJsonPath()
+        {
+            string? err = InvoiceSearchResults.ParseError("{\"datas\":[{\"shdon\":{\"a\":1}}]}");
+            Assert.NotNull(err);
+            Assert.Contains("shdon", err);
+            Assert.Null(InvoiceSearchResults.ParseError("{\"datas\":[]}"));
+        }
     }
 }

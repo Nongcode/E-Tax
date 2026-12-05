@@ -45,7 +45,9 @@ namespace E_Tax
         /// Tham số tra cứu danh sách hóa đơn trong khoảng ngày. Cổng chỉ cho sắp xếp theo một trường
         /// (nhiều trường trả 500); các trang có thể trùng hóa đơn, kết quả được loại trùng sau.
         /// </summary>
-        public static string BuildSearchQuery(DateTime from, DateTime to, InvoiceType type, int page, int size)
+        /// <param name="state">Con trỏ trang tiếp theo, lấy từ trường "state" của phản hồi trước. Cổng bỏ qua "page" và
+        /// trả lại trang đầu nếu thiếu con trỏ này.</param>
+        public static string BuildSearchQuery(DateTime from, DateTime to, InvoiceType type, int page, int size, string? state = null)
         {
             string search = $"tdlap=ge={from:dd/MM/yyyyTHH:mm:ss};tdlap=le={to:dd/MM/yyyyTHH:mm:ss}";
 
@@ -55,7 +57,8 @@ namespace E_Tax
                 search += ";ttxly==5";
             }
 
-            return $"size={size}&page={page}&sort=tdlap:desc&search={search}";
+            string cursor = string.IsNullOrEmpty(state) ? "" : $"&state={Uri.EscapeDataString(state)}";
+            return $"size={size}&page={page}&sort=tdlap:desc{cursor}&search={search}";
         }
 
         /// <summary>Trang của cổng mà request giả lập đang đứng (header End-Point).</summary>

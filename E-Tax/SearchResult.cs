@@ -11,24 +11,29 @@ namespace E_Tax
     public class SearchResult
     {
         [JsonPropertyName("id")]
+        [JsonConverter(typeof(FlexibleStringConverter))]
         public string Id { get; set; }
 
         [JsonPropertyName("nbmst")]
+        [JsonConverter(typeof(FlexibleStringConverter))]
         public string Ma_so_thue { get; set; }
 
         [JsonPropertyName("khmshdon")]
         public int? Ky_hieu_ma_so { get; set; }
 
         [JsonPropertyName("khhdon")]
+        [JsonConverter(typeof(FlexibleStringConverter))]
         public string Ky_hieu_hoa_don { get; set; }
 
         [JsonPropertyName("shdon")]
         public int? So_hoa_don { get; set; }
 
         [JsonPropertyName("tdlap")]
+        [JsonConverter(typeof(FlexibleStringConverter))]
         public string Ngay_lap { get; set; }
 
         [JsonPropertyName("nbten")]
+        [JsonConverter(typeof(FlexibleStringConverter))]
         public string Thong_tin_hoa_don { get; set; }
 
         [JsonPropertyName("tgtcthue")]
@@ -41,18 +46,21 @@ namespace E_Tax
         public decimal? Tong_tien_chiet_khau { get; set; }
 
         [JsonPropertyName("thttlphi")]
+        [JsonConverter(typeof(FeeListConverter))]
         public List<decimal?> Tong_tien_phi { get; set; }
 
         [JsonPropertyName("tgtttbso")]
         public decimal? Tong_tien_thanh_toan { get; set; }
 
         [JsonPropertyName("dvtte")]
+        [JsonConverter(typeof(FlexibleStringConverter))]
         public string Don_vi_tien_te { get; set; }
 
         [JsonPropertyName("tthai")]
         public int? Trang_thai_hoa_don { get; set; }
 
         [JsonPropertyName("kqcht")]
+        [JsonConverter(typeof(FlexibleStringConverter))]
         public string Ket_qua_kiem_tra_hoa_don { get; set; }
 
         [JsonPropertyName("shdgoc")]
@@ -60,6 +68,7 @@ namespace E_Tax
         public string Hoa_don_lien_quan { get; set; }
 
         [JsonPropertyName("nmdchi")]
+        [JsonConverter(typeof(FlexibleStringConverter))]
         public string Thong_tin_lien_quan { get; set; }
 
         [JsonPropertyName("nmmst")]
@@ -87,6 +96,13 @@ namespace E_Tax
         [JsonConverter(typeof(FlexibleStringConverter))]
         public string? Ngay_lap_goc { get; set; }
 
+        /// <summary>Mẫu hóa đơn dạng "1/001" (chỉ SInvoice có; cổng thuế để null).</summary>
+        [JsonPropertyName("mauHd")]
+        public string? Mau_hoa_don { get; set; }
+
+        /// <summary>Mã điều chỉnh gốc của nguồn (SInvoice adjustmentType) để hiện đúng nhãn của nguồn.</summary>
+        [JsonPropertyName("maDcNguon")]
+        public string? Ma_dieu_chinh_nguon { get; set; }
         /// <summary>
         /// "Bán ra" / "Mua vào" — gán sau khi tìm kiếm theo endpoint đã gọi, không có trong JSON.
         /// </summary>
@@ -127,9 +143,10 @@ namespace E_Tax
         public int Total { get; set; }
 
         [JsonPropertyName("state")]
+        [JsonConverter(typeof(FlexibleStringConverter))]
         public string State { get; set; }
 
         [JsonPropertyName("time")]
-        public int Time { get; set; }
+        public long Time { get; set; }
     }
 }

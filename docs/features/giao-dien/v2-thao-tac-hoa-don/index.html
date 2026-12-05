@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="utf-8">
+<title>Giao diện v2 — thao tác trên hóa đơn</title>
+<style>
+  body { font-family: 'Segoe UI', system-ui, sans-serif; max-width: 920px; margin: 32px auto; padding: 0 20px; color: #111827; line-height: 1.5; }
+  h1 { font-size: 22px; margin-bottom: 4px; }
+  .st { display: inline-block; padding: 2px 10px; border-radius: 999px; background: rgba(202,138,4,.12); color: #a16207; font-size: 12px; font-weight: 600; }
+  table { border-collapse: collapse; width: 100%; margin: 16px 0; font-size: 14px; }
+  th, td { border: 1px solid #e5e7eb; padding: 6px 10px; text-align: left; }
+  th { background: #f7f8fa; }
+  img { max-width: 100%; border: 1px solid #e5e7eb; border-radius: 8px; margin: 8px 0 20px; }
+</style>
+</head>
+<body>
+<h1>Giao diện v2 — thao tác trên hóa đơn</h1>
+<span class="st">🟡 Đang làm · CR-001</span>
+
+<h2>Các nút</h2>
+<table>
+  <tr><th>Nút</th><th>Hành vi</th><th>Trạng thái</th></tr>
+  <tr><td>Xem HĐ</td><td>Mở bản thể hiện HTML/PDF; chưa có thì tải từ cổng thuế</td><td>Chờ thử</td></tr>
+  <tr><td>In PDF</td><td>Tạo PDF từ HTML bằng WebView2, lưu kho, mở</td><td>Chờ thử</td></tr>
+  <tr><td>Tải HĐ gốc (panel)</td><td>Tải về kho, mở thư mục</td><td>Chờ thử</td></tr>
+  <tr><td>Tải HĐ gốc (thanh trên)</td><td>Tải các HĐ đã chọn, chép ra thư mục chọn</td><td>Chờ thử</td></tr>
+  <tr><td>Xuất Excel / Xuất danh sách</td><td>HĐ đã chọn hoặc toàn bộ danh sách đang lọc</td><td>Chờ thử</td></tr>
+  <tr><td>Kiểm tra NCC</td><td>Khóa, hover hiện "Sắp ra mắt"</td><td>Xong</td></tr>
+</table>
+
+<h2>Ảnh chụp</h2>
+<p>Mở lại app: dữ liệu còn, ngày lập theo giờ Việt Nam.</p>
+<img src="screenshots/02-ngay-gio-vn.png" alt="App sau khi sửa">
+</body>
+</html>

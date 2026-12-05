@@ -1,0 +1,465 @@
+﻿<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>E-Tax</title>
+<link rel="stylesheet" href="css/theme.css?v=7">
+<link rel="stylesheet" href="css/layout.css?v=15">
+<style>
+/* Ẩn icon eye mặc định của Chromium/Edge trong input password */
+input[type="password"]::-webkit-credentials-auto-fill-button,
+input[type="password"]::-ms-reveal,
+input[type="password"]::-ms-clear { display: none !important; }
+/* Nút refresh captcha: transparent để trùng màu nền form */
+#btn-refresh-captcha { background: transparent !important; }
+</style>
+</head>
+<body>
+
+<!-- ── Màn chào + chọn hồ sơ (luôn hiện khi mở app) ── -->
+<div id="welcome">
+  <section class="wl-hero">
+    <div class="wl-brand">E<span>-</span>Tax</div>
+    <div class="wl-slogan">Đồng bộ, tra cứu, kê khai hóa đơn —<br><em>nhanh, gọn, chính xác.</em></div>
+    <ul class="wl-points">
+      <li>Đồng bộ hóa đơn từ cổng Tổng cục Thuế, SInvoice</li>
+      <li>Lưu trên máy, mở lại không cần mạng</li>
+      <li>Xuất Excel, in PDF, tải hóa đơn gốc</li>
+    </ul>
+    <div class="wl-ver">E-Tax v2.0</div>
+  </section>
+  <section class="wl-pick">
+    <h3>Chọn hồ sơ</h3>
+    <div class="wl-sub">Mỗi hồ sơ giữ dữ liệu và phiên đăng nhập riêng.</div>
+    <div id="profile-list" class="wl-list"></div>
+    <button class="wl-card wl-new" id="btn-new-profile" onclick="showNewProfile()">+ Tạo hồ sơ mới</button>
+    <form class="wl-new-form hidden" id="new-profile-form" onsubmit="createProfile(event)">
+      <input id="inp-profile-name" type="text" maxlength="80" placeholder="Tên hồ sơ, ví dụ: Công ty ABC" autocomplete="off">
+      <button type="submit" class="wl-btn primary">Tạo</button>
+      <button type="button" class="wl-btn" onclick="hideNewProfile()">Hủy</button>
+    </form>
+    <div class="wl-hint">↑ ↓ để chọn · Enter để vào · ⋯ để đổi tên hoặc xóa hồ sơ (hóa đơn trên máy giữ nguyên)</div>
+  </section>
+</div>
+
+<!-- ── App ── -->
+<div id="app">
+
+  <!-- ── Header ── -->
+  <header id="header">
+    <span class="logo">E<span class="logo-dot">-</span>Tax</span>
+    <div class="h-sep"></div>
+
+    <!-- Kỳ thuế -->
+    <div class="cdd" id="cdd-ky-loai">
+      <div class="cdd-trigger" onclick="cddToggle('cdd-ky-loai')" style="min-width:64px">
+        <span id="cdd-ky-loai-label">Tháng</span>
+        <span class="cdd-arrow">▾</span>
+      </div>
+      <div class="cdd-menu">
+        <div class="cdd-item selected" data-val="month" onclick="cddSelect('cdd-ky-loai',this);onKyChange()">Tháng</div>
+        <div class="cdd-item" data-val="quarter" onclick="cddSelect('cdd-ky-loai',this);onKyChange()">Quý</div>
+      </div>
+    </div>
+    <input type="hidden" id="filter-ky-loai" value="month">
+
+    <div class="cdd" id="cdd-ky-so">
+      <div class="cdd-trigger" onclick="cddToggle('cdd-ky-so')" style="min-width:40px">
+        <span id="cdd-ky-so-label">12</span>
+        <span class="cdd-arrow">▾</span>
+      </div>
+      <div class="cdd-menu" id="cdd-ky-so-menu"></div>
+    </div>
+    <input type="hidden" id="filter-ky-so" value="12">
+
+    <input type="number" id="inp-ky-year" class="h-inp-year" value="2026" min="2020" max="2030" oninput="onKyChange()">
+
+    <div class="h-sep"></div>
+
+    <!-- Date range (tự động từ kỳ, vẫn có thể sửa tay) -->
+    <span data-ico="calendar" style="color:rgba(255,255,255,.4);display:flex;flex-shrink:0"></span>
+    <div class="h-date">
+      <input type="date" id="filter-from" value="2026-12-01">
+    </div>
+    <span class="h-arr">→</span>
+    <div class="h-date">
+      <input type="date" id="filter-to" value="2026-12-31">
+    </div>
+
+    <!-- Loại HĐ — custom dropdown -->
+    <div class="cdd" id="cdd-loai">
+      <div class="cdd-trigger" onclick="cddToggle('cdd-loai')">
+        <span id="cdd-loai-label">Tất cả</span>
+        <span class="cdd-arrow">▾</span>
+      </div>
+      <div class="cdd-menu">
+        <div class="cdd-item selected" data-val="all" onclick="cddSelect('cdd-loai',this)">Tất cả</div>
+        <div class="cdd-item" data-val="Bán ra" onclick="cddSelect('cdd-loai',this)">Bán ra</div>
+        <div class="cdd-item" data-val="Mua vào" onclick="cddSelect('cdd-loai',this)">Mua vào</div>
+      </div>
+    </div>
+    <input type="hidden" id="filter-loai" value="all">
+
+    <!-- Actions -->
+    <button class="h-btn primary" id="btn-search">
+      <span data-ico="search"></span> Tìm kiếm
+    </button>
+    <button class="h-btn" id="btn-sync">
+      <span data-ico="refresh"></span> Đồng bộ
+    </button>
+
+    <div class="h-spacer"></div>
+
+    <!-- Menu góc phải -->
+    <div class="h-menu-wrap" id="h-menu-wrap">
+      <button class="h-menu-trigger" id="btn-h-menu" title="Hồ sơ" onclick="toggleHMenu()">
+        <span class="h-user-ava"><span data-ico="user"></span></span>
+        <span id="h-profile-name">Hồ sơ</span>
+        <span class="h-caret">▾</span>
+      </button>
+      <div class="h-menu" id="h-menu">
+        <div class="h-menu-label" id="h-menu-info"></div>
+        <button class="h-menu-item" onclick="switchProfile()">
+          ⇄ Đổi hồ sơ
+        </button>
+        <button class="h-menu-item hidden" id="hmi-logout" onclick="logoutGdt()">
+          Đăng xuất cổng thuế
+        </button>
+        <button class="h-menu-item h-menu-danger" onclick="clearLocalData()">
+          Xóa dữ liệu cục bộ
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- ── Main ── -->
+  <main id="main">
+
+    <!-- KPI bar -->
+    <div id="kpi-bar">
+      <div class="kpi-cell green">
+        <span class="kpi-label">Bán ra</span>
+        <span class="kpi-val" id="kpi-ban-tien">0 đ</span>
+        <span class="kpi-sub" id="kpi-ban-sub">0 HĐ</span>
+      </div>
+      <div class="kpi-cell">
+        <span class="kpi-label">Mua vào</span>
+        <span class="kpi-val" id="kpi-mua-tien">0 đ</span>
+        <span class="kpi-sub" id="kpi-mua-sub">0 HĐ</span>
+      </div>
+      <div class="kpi-cell">
+        <span class="kpi-label" id="kpi-vat-label">Thuế GTGT phải nộp</span>
+        <span class="kpi-val" id="kpi-vat">0 đ</span>
+        <span class="kpi-sub" id="kpi-vat-sub">Ra 0 đ − Vào 0 đ</span>
+      </div>
+      <div class="kpi-cell kpi-att" id="kpi-att-cell" onclick="toggleAttention()">
+        <span class="kpi-label">Cần chú ý</span>
+        <span class="kpi-val" id="kpi-att">0 HĐ</span>
+        <span class="kpi-sub" id="kpi-att-sub">Không có</span>
+      </div>
+    </div>
+
+    <!-- Tabs + toolbar -->
+    <nav id="tabs">
+      <button class="tab active" data-tab="summary" onclick="setTab('summary')">
+        Tổng hợp <span class="count" id="tab-count-all">0</span>
+      </button>
+      <button class="tab" data-tab="sold" onclick="setTab('sold')">
+        Bán ra <span class="count" id="tab-count-sold">0</span>
+      </button>
+      <button class="tab" data-tab="bought" onclick="setTab('bought')">
+        Mua vào <span class="count" id="tab-count-bought">0</span>
+      </button>
+      <div class="tab-spacer"></div>
+      <button class="toolbar-btn" onclick="doExportExcel()">
+        <span data-ico="list"></span> Xuất danh sách
+      </button>
+      <button class="toolbar-btn" id="btn-export-all">
+        <span data-ico="package"></span> Tải HĐ gốc
+      </button>
+      <button class="toolbar-btn">
+        <span data-ico="file"></span> Xuất chi tiết
+      </button>
+      <button class="toolbar-btn">
+        <span data-ico="filter"></span> Lọc kết quả
+      </button>
+      <button class="toolbar-btn" id="btn-col-settings" onclick="toggleColPanel()">
+        <span data-ico="settings"></span> Cột
+      </button>
+    </nav>
+
+    <!-- Column settings panel -->
+    <div id="col-panel" class="col-panel hidden">
+      <div class="col-panel-hd">
+        <span>Tùy chỉnh cột</span>
+        <button class="dp-icon-btn" onclick="toggleColPanel()"><span data-ico="close"></span></button>
+      </div>
+      <div class="col-panel-hint">Kéo <span>⠿</span> để sắp xếp thứ tự</div>
+      <div id="col-panel-list" class="col-panel-list"></div>
+      <div class="col-panel-ft">
+        <button class="col-panel-reset" onclick="resetCols()">Đặt lại mặc định</button>
+      </div>
+    </div>
+
+    <!-- Content: table + detail panel -->
+    <div id="content">
+      <div id="table-pane">
+        <!-- Sync progress banner -->
+        <div id="sync-progress" class="sync-progress hidden">
+          <div class="sp-head">
+            <span class="sp-icon" id="sp-icon"><span class="spinner"></span></span>
+            <div class="sp-title-wrap">
+              <div class="sp-title" id="sp-title">Đang đồng bộ</div>
+              <div class="sp-sub" id="sp-sub"></div>
+            </div>
+            <div class="sp-steps">
+              <div class="sp-step" id="sp-sold"><span class="sp-dot"></span><span class="sp-name">Bán ra</span><span class="sp-val"></span></div>
+              <span class="sp-arrow">›</span>
+              <div class="sp-step" id="sp-bought"><span class="sp-dot"></span><span class="sp-name">Mua vào</span><span class="sp-val"></span></div>
+              <span class="sp-arrow">›</span>
+              <div class="sp-step" id="sp-files"><span class="sp-dot"></span><span class="sp-name">File gốc</span><span class="sp-val"></span></div>
+            </div>
+            <div class="sp-actions">
+              <button class="sp-btn hidden" id="sp-retry" onclick="retrySync()">Đồng bộ lại</button>
+              <button class="sp-close hidden" id="sp-close" title="Đóng" onclick="closeSyncPanel()">✕</button>
+            </div>
+          </div>
+          <div class="sp-bar"><div class="sp-bar-fill" id="sp-bar-fill"></div></div>
+          <ul class="sp-warn hidden" id="sp-warn"></ul>
+          <div class="sp-changes hidden" id="sp-changes"></div>
+        </div>
+        <div id="grid-wrap">
+          <table id="grid">
+            <colgroup id="colgroup">
+              <col class="col-chk"  style="width:36px">
+              <col class="col-stt"  style="width:36px">
+              <col class="col-tthai" style="width:110px">
+              <col class="col-mst"  style="width:130px">
+              <col class="col-ky"   style="width:110px">
+              <col class="col-so"   style="width:80px">
+              <col class="col-ngay" style="width:90px">
+              <col class="col-ncc"  style="width:220px">
+              <col class="col-tien" style="width:120px">
+              <col class="col-loai" style="width:90px">
+            </colgroup>
+            <thead>
+              <tr class="col-header">
+                <th class="col-chk"><input type="checkbox" id="chk-all" class="row-check"></th>
+                <th class="col-stt">#<div class="col-resizer" data-col="stt"></div></th>
+                <th class="col-tthai">Trạng thái<div class="col-resizer" data-col="tthai"></div></th>
+                <th class="col-mst sortable">MST<div class="col-resizer" data-col="mst"></div></th>
+                <th class="col-ky">Ký hiệu HĐ<div class="col-resizer" data-col="ky"></div></th>
+                <th class="col-so">Số HĐ<div class="col-resizer" data-col="so"></div></th>
+                <th class="col-ngay sortable">Ngày lập<div class="col-resizer" data-col="ngay"></div></th>
+                <th class="col-ncc">Thông tin NCC<div class="col-resizer" data-col="ncc"></div></th>
+                <th class="col-tien" style="text-align:right">Thanh toán<div class="col-resizer" data-col="tien"></div></th>
+                <th class="col-loai">Loại</th>
+              </tr>
+              <tr class="filter-row">
+                <th class="col-chk"></th>
+                <th class="col-stt"></th>
+                <th class="col-tthai"></th>
+                <th class="col-mst"><input class="filter-input" id="filter-mst" placeholder="Lọc MST..."></th>
+                <th class="col-ky"></th>
+                <th class="col-so"><input class="filter-input" id="filter-so" placeholder="Số HĐ..."></th>
+                <th class="col-ngay"></th>
+                <th class="col-ncc"><input class="filter-input" id="filter-ncc" placeholder="Lọc NCC..."></th>
+                <th class="col-tien"></th>
+                <th class="col-loai">
+                  <div class="cdd" id="cdd-loai-col" style="width:100%">
+                    <div class="cdd-trigger" onclick="cddToggle('cdd-loai-col')" style="background:#f7f8fa;border:1px solid #e5e7eb;color:#111827;min-width:unset;width:100%">
+                      <span id="cdd-loai-col-label" style="font-size:11.5px">Tất cả</span>
+                      <span class="cdd-arrow" style="color:#9ca3af">▾</span>
+                    </div>
+                    <div class="cdd-menu" style="left:auto;right:0">
+                      <div class="cdd-item selected" data-val="all" onclick="cddSelect('cdd-loai-col',this)">Tất cả</div>
+                      <div class="cdd-item" data-val="Bán ra" onclick="cddSelect('cdd-loai-col',this)">Bán ra</div>
+                      <div class="cdd-item" data-val="Mua vào" onclick="cddSelect('cdd-loai-col',this)">Mua vào</div>
+                    </div>
+                  </div>
+                  <input type="hidden" id="filter-loai-col" value="all">
+                </th>
+              </tr>
+            </thead>
+            <tbody id="grid-body"></tbody>
+          </table>
+
+          <div id="empty-state">
+            <div style="width:48px;height:48px;opacity:.25;color:var(--text-muted)">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/><polyline points="10 9 9 9 8 9"/></svg>
+            </div>
+            <p>Chưa có dữ liệu — nhấn Tìm kiếm hoặc Đồng bộ GDT</p>
+          </div>
+        </div>
+
+        <!-- Status bar -->
+        <div id="statusbar">
+          <div class="sb-item">
+            <span class="status-dot" id="status-dot"></span>
+            <span id="sb-user">Chưa đồng bộ</span>
+          </div>
+          <div class="sb-sep"></div>
+          <div class="sb-item">Tổng: <span class="val" id="sb-total">0</span></div>
+          <div class="sb-item">Đã chọn: <span class="val" id="sb-sel">0</span></div>
+          <div class="sb-right">
+            <span id="sb-license" style="color:var(--text-dim);font-size:11px"></span>
+            <span style="color:var(--text-dim)">E-Tax v2.0</span>
+            <div class="src-wrap" id="src-wrap">
+              <button class="src-chip" id="src-chip" onclick="toggleSrcMenu()" title="Nguồn dữ liệu">
+                <span class="src-dot"></span><span id="src-label">Tổng cục Thuế</span><span class="h-caret">▾</span>
+              </button>
+              <div class="src-menu" id="src-menu">
+                <button class="src-item" data-mode="gdt" onclick="pickSource('gdt')">Tổng cục Thuế</button>
+                <button class="src-item" data-mode="viettel" onclick="pickSource('viettel')">SInvoice (Viettel)</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Splitter -->
+      <div id="splitter" style="display:none"></div>
+
+      <!-- Detail panel -->
+      <div id="detail-panel">
+        <div class="dp-header">
+          <span style="color:var(--text-muted);display:flex" data-ico="user"></span>
+          <span class="dp-title" id="dp-title">Thông tin hóa đơn</span>
+          <button class="dp-icon-btn" title="Làm mới"><span data-ico="refresh"></span></button>
+          <button class="dp-icon-btn" id="btn-close-detail" title="Đóng"><span data-ico="close"></span></button>
+        </div>
+        <div class="dp-body">
+          <div class="dp-row">
+            <span class="dp-label">MST người bán</span>
+            <span class="dp-val mono" id="dp-mst">—</span>
+          </div>
+          <div class="dp-row">
+            <span class="dp-label">Ký hiệu HĐ</span>
+            <span class="dp-val" id="dp-ky">—</span>
+          </div>
+          <div class="dp-row">
+            <span class="dp-label">Số HĐ</span>
+            <span class="dp-val" id="dp-so">—</span>
+          </div>
+          <div class="dp-row">
+            <span class="dp-label">Ngày lập</span>
+            <span class="dp-val" id="dp-ngay">—</span>
+          </div>
+          <div class="dp-row">
+            <span class="dp-label">Loại HĐ</span>
+            <span class="dp-val" id="dp-loai">—</span>
+          </div>
+          <div class="dp-row">
+            <span class="dp-label">Trạng thái</span>
+            <span class="dp-val" id="dp-status">—</span>
+          </div>
+          <div class="dp-row">
+            <span class="dp-label">Tiền thuế</span>
+            <span class="dp-val" id="dp-thue">—</span>
+          </div>
+          <div class="dp-row">
+            <span class="dp-label">Thanh toán</span>
+            <span class="dp-val big" id="dp-tien">—</span>
+          </div>
+        </div>
+        <div class="dp-actions">
+          <button class="dp-action-btn primary" onclick="bridge.send('viewInvoice',{id:state.detailInvoice?.id})">
+            <span data-ico="eye"></span> Xem HĐ
+          </button>
+          <button class="dp-action-btn" onclick="bridge.send('printInvoice',{id:state.detailInvoice?.id})">
+            <span data-ico="print"></span> In PDF
+          </button>
+          <button class="dp-action-btn" onclick="bridge.send('downloadInvoice',{id:state.detailInvoice?.id})">
+            <span data-ico="download"></span> Tải HĐ gốc
+          </button>
+          <span class="soon-wrap" data-tip="Sắp ra mắt">
+            <button class="dp-action-btn" disabled>
+              <span data-ico="shield"></span> Kiểm tra NCC
+            </button>
+          </span>
+        </div>
+      </div>
+    </div><!-- /content -->
+  </main>
+
+  <!-- ── Overlays (nằm trong #app để backdrop-filter blur nội dung app) ── -->
+  <div id="login-overlay" class="app-overlay hidden">
+    <div class="login-box">
+      <div class="login-logo"><span id="login-logo-text">GDT</span></div>
+      <div class="login-subtitle" id="login-subtitle">Đăng nhập để đồng bộ hóa đơn từ cổng GDT</div>
+      <div class="login-field">
+        <label>Tên đăng nhập (MST)</label>
+        <input id="inp-user" type="text" placeholder="Nhập mã số thuế" autocomplete="username">
+      </div>
+      <div class="login-field">
+        <label>Mật khẩu</label>
+        <div style="display:flex;gap:0;position:relative">
+          <input id="inp-pass" type="password" placeholder="••••••••" autocomplete="current-password" style="flex:1;padding-right:38px">
+          <button type="button" id="btn-toggle-pass" tabindex="-1"
+            onclick="togglePassVisibility()"
+            title="Hiện/ẩn mật khẩu"
+            style="position:absolute;right:0;top:0;bottom:0;width:36px;background:transparent;border:none;outline:none;cursor:pointer;display:flex;align-items:center;justify-content:center;color:var(--text-muted);opacity:0.45;-webkit-appearance:none">
+            <span data-ico="eye"></span>
+          </button>
+        </div>
+      </div>
+      <div class="login-field" id="captcha-row">
+        <label>Mã xác nhận</label>
+        <div style="display:flex;gap:8px;align-items:center">
+          <input id="inp-captcha" type="text" placeholder="Nhập mã" maxlength="8" style="flex:1;height:34px;padding:0 10px;">
+          <div id="captcha-img" onclick="refreshCaptcha()" title="Nhấn để làm mới"
+               style="height:34px;min-width:110px;border-radius:5px;background:#fff;overflow:hidden;cursor:pointer;display:flex;align-items:center;justify-content:center;">
+            <div style="width:110px;height:34px;background:#1a2235;border-radius:4px"></div>
+          </div>
+          <button onclick="refreshCaptcha()" id="btn-refresh-captcha"
+                  style="width:32px;height:32px;border-radius:6px;border:none;outline:none;background:transparent;-webkit-appearance:none;display:flex;align-items:center;justify-content:center;color:var(--text-muted);cursor:pointer;"
+                  title="Làm mới captcha">
+            <span data-ico="refresh"></span>
+          </button>
+        </div>
+      </div>
+      <label class="login-remember" id="remember-row">
+        <input type="checkbox" id="chk-remember" checked>
+        Duy trì đăng nhập trên máy này (tối đa 24 giờ)
+      </label>
+      <div class="login-err" id="login-err"></div>
+      <button class="login-btn" id="btn-login">Đăng nhập</button>
+      <button onclick="closeLogin()"
+              style="margin-top:-4px;width:100%;padding:6px;text-align:center;font-size:12px;color:var(--text-dim);background:none;">
+        Hủy
+      </button>
+    </div>
+  </div>
+
+  <div id="sync-confirm-overlay" class="app-overlay hidden">
+    <div class="login-box" style="max-width:340px">
+      <div class="login-logo" style="font-size:15px;margin-bottom:4px">Xác nhận đồng bộ</div>
+      <div style="color:var(--text-muted);font-size:12px;margin-bottom:16px;text-align:center" id="sync-confirm-source">Tổng cục Thuế</div>
+      <div style="display:flex;flex-direction:column;gap:10px;margin-bottom:20px">
+        <div class="login-field" style="margin:0">
+          <label>Từ ngày</label>
+          <input type="date" id="sync-from" style="width:100%;height:34px;padding:0 10px;border-radius:6px">
+        </div>
+        <div class="login-field" style="margin:0">
+          <label>Đến ngày</label>
+          <input type="date" id="sync-to" style="width:100%;height:34px;padding:0 10px;border-radius:6px">
+        </div>
+      </div>
+      <button class="login-btn" onclick="confirmSync()">Bắt đầu đồng bộ</button>
+      <button onclick="document.getElementById('sync-confirm-overlay').classList.add('hidden')"
+              style="margin-top:-4px;width:100%;padding:6px;text-align:center;font-size:12px;color:var(--text-dim);background:none;">
+        Hủy
+      </button>
+    </div>
+  </div>
+
+</div><!-- /app -->
+
+<div id="toast-container"></div>
+
+<script src="js/icons.js?v=5"></script>
+<script src="js/bridge.js?v=9"></script>
+<script src="js/app.js?v=29"></script>
+</body>
+</html>

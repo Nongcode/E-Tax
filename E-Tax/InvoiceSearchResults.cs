@@ -81,6 +81,37 @@ namespace E_Tax
             }
         }
 
+        /// <summary>Lý do không đọc được trang (kèm đường dẫn trường JSON) để ghi log; null nếu đọc được.</summary>
+        public static string? ParseError(string json)
+        {
+            try
+            {
+                JsonSerializer.Deserialize<SearchResponse>(json, InvoiceJson.Options);
+                return null;
+            }
+            catch (JsonException ex)
+            {
+                return ex.Message;
+            }
+        }
+
+        /// <summary>Đọc con trỏ trang tiếp theo (trường "state"); null nếu không có.</summary>
+        public static string? ParseState(string json)
+        {
+            try
+            {
+                using var doc = JsonDocument.Parse(json);
+                return doc.RootElement.ValueKind == JsonValueKind.Object
+                    && doc.RootElement.TryGetProperty("state", out var state)
+                    && state.ValueKind == JsonValueKind.String
+                    && state.GetString() is { Length: > 0 } s ? s : null;
+            }
+            catch (JsonException)
+            {
+                return null;
+            }
+        }
+
         /// <summary>
         /// Phân loại một trang kết quả tìm kiếm. Items có giá trị khi trang có hóa đơn; IsEnd khi hết dữ liệu hợp lệ;
         /// Failed khi thân phản hồi không đọc được hoặc sai cấu trúc (không phải trang cuối). Không ném JsonException.

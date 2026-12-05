@@ -27,6 +27,7 @@ namespace E_Tax
         private System.Windows.Forms.DataGridView dgvVatNop;
         private System.Windows.Forms.DataGridView dgvGiamThue;
 
+        private DataGridViewCheckBoxColumn colDgvCheck;
         private DataGridViewTextBoxColumn colDgvSTT;
         private DataGridViewTextBoxColumn colDgvLoaiHD;
         private DataGridViewTextBoxColumn colDgvRuiRo;
@@ -98,6 +99,7 @@ namespace E_Tax
             tabControlMain = new TabControl();
             tabTongHop = new TabPage();
             dgvMain = new DataGridView();
+            colDgvCheck = new DataGridViewCheckBoxColumn();
             colDgvSTT = new DataGridViewTextBoxColumn();
             colDgvTraCuu = new DataGridViewButtonColumn();
             colDgvMST = new DataGridViewTextBoxColumn();
@@ -747,7 +749,7 @@ namespace E_Tax
             dgvMain.AllowUserToDeleteRows = false;
             dgvMain.BackgroundColor = SystemColors.ButtonHighlight;
             dgvMain.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.AutoSize;
-            dgvMain.Columns.AddRange(new DataGridViewColumn[] { colDgvSTT, colDgvTraCuu, colDgvMST, colDgvKHMauSo, colDgvKHHoaDon, colDgvSoHoaDon, colDgvNgayLap, colDgvThongTinHD, colDgvTienChuaThue, colDgvTienThue, colDgvTongTien, colDgvRuiRo, colDgvPhanLoai });
+            dgvMain.Columns.AddRange(new DataGridViewColumn[] { colDgvCheck, colDgvSTT, colDgvTraCuu, colDgvMST, colDgvKHMauSo, colDgvKHHoaDon, colDgvSoHoaDon, colDgvNgayLap, colDgvThongTinHD, colDgvTienChuaThue, colDgvTienThue, colDgvTongTien, colDgvRuiRo, colDgvPhanLoai });
             dgvMain.Dock = DockStyle.Fill;
             dgvMain.Location = new Point(3, 3);
             dgvMain.Name = "dgvMain";
@@ -757,9 +759,20 @@ namespace E_Tax
             dgvMain.TabIndex = 0;
             dgvMain.CellContentClick += dgvMain_CellContentClick;
             dgvMain.SelectionChanged += dgvMain_SelectionChanged;
-            // 
+            //
+            // colDgvCheck
+            //
+            colDgvCheck.Frozen = true;
+            colDgvCheck.HeaderText = "";
+            colDgvCheck.Name = "colDgvCheck";
+            colDgvCheck.Width = 36;
+            colDgvCheck.MinimumWidth = 36;
+            colDgvCheck.AutoSizeMode = DataGridViewAutoSizeColumnMode.None;
+            colDgvCheck.Resizable = DataGridViewTriState.False;
+            colDgvCheck.SortMode = DataGridViewColumnSortMode.NotSortable;
+            //
             // colDgvSTT
-            // 
+            //
             colDgvSTT.Frozen = true;
             colDgvSTT.HeaderText = "STT";
             colDgvSTT.Name = "colDgvSTT";

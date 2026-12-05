@@ -55,9 +55,10 @@ namespace E_Tax
                 Padding = new Padding(4, 4, 4, 0),
                 BackColor = UiTheme.RibbonBack
             };
-            // Tìm kiếm + Đồng bộ xếp chồng (nút vừa) để dải lệnh vẫn vừa 1.280px
-            var searchStack = Stack(Medium(btnLeftSearch, "search", "Tìm kiếm", "Tìm hóa đơn đã đồng bộ trong máy theo kỳ và loại đã chọn"),
-                                    Medium(btnDongBo, "refresh", "Đồng bộ", SyncTip));
+            // Tìm kiếm + Đồng bộ + VinInvoice xếp chồng (3 Small = 72px = full ribbon)
+            var searchStack = Stack(Small(btnLeftSearch, "search", "Tìm kiếm", "Tìm hóa đơn đã đồng bộ trong máy theo kỳ và loại đã chọn"),
+                                    Small(btnDongBo, "refresh", "Đồng bộ GDT", SyncTip),
+                                    Small(btnVinInvoice, "building", "VinInvoice", "Lấy hóa đơn bán ra từ hệ thống VinInvoice (Viettel)"));
             searchStack.Margin = new Padding(0, 3, 0, 0);
             flow.Controls.Add(Group("grpTraCuu", "Tra cứu", SearchInputs(), searchStack));
             flow.Controls.Add(Group("grpHoaDon", "Hóa đơn",
