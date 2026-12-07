@@ -32,7 +32,9 @@ public sealed class FormV2 : Form
 
     public FormV2()
     {
-        Text = "E-Tax v2";
+        Text = "E-Tax";
+        // Icon cửa sổ/thanh tác vụ lấy từ icon nhúng trong exe (app.ico)
+        try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch (Exception ex) when (ex is ArgumentException or IOException) { }
         Size = new Size(1400, 820);
         MinimumSize = new Size(900, 600);
         StartPosition = FormStartPosition.CenterScreen;
@@ -182,7 +184,8 @@ public sealed class FormV2 : Form
     {
         if (_http != null) return;
         var handler = new HttpClientHandler { CookieContainer = _cookies, UseCookies = true };
-        _http = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(30) };
+        // Cổng thuế có lúc trả rất chậm (mạng khách, VPN): chờ tối đa 5 phút mỗi lần gọi
+        _http = new HttpClient(handler) { Timeout = TimeSpan.FromMinutes(5) };
     }
 
     private HttpRequestMessage MakeReq(HttpMethod method, string url) =>
@@ -262,6 +265,8 @@ public sealed class FormV2 : Form
     }
 
     // ── Captcha ─────────────────────────────────────────────────────────────
+    private string? _captchaSvg;
+
     private async Task HandleLoadCaptchaAsync()
     {
         try
@@ -275,14 +280,19 @@ public sealed class FormV2 : Form
             string key = GetStr(doc, "key", "ckey");
             string svg = GetStr(doc, "content", "cvalue", "image");
 
-            await SendJs("captchaLoaded", new { key, svg });
+            _captchaSvg = svg;
+            // Đọc mã ngay trên máy (không gửi ảnh đi đâu); null nếu có ký tự lạ → người dùng tự gõ
+            string? guess = GdtCaptchaSolver.Solve(svg);
+            await SendJs("captchaLoaded", new { key, svg, guess });
         }
         catch (Exception ex)
         {
+            Log($"Tải captcha lỗi: {ex.GetType().Name}: {ex.Message}");
             await SendJs("captchaLoaded", new
             {
                 key = "",
-                svg = $"<svg xmlns='http://www.w3.org/2000/svg' width='120' height='36'><text x='4' y='22' font-size='11' fill='#f87171'>{ex.Message[..Math.Min(ex.Message.Length, 30)]}</text></svg>"
+                // Màu hổ phách, không dùng đỏ; không chèn nội dung lỗi vào SVG
+                svg = "<svg xmlns='http://www.w3.org/2000/svg' width='120' height='34'><rect width='120' height='34' rx='5' fill='#fffbeb'/><text x='60' y='21' text-anchor='middle' font-size='11' fill='#b45309'>Lỗi tải mã · bấm lại</text></svg>"
             });
         }
     }
@@ -312,6 +322,9 @@ public sealed class FormV2 : Form
             {
                 _jwtToken = token;
                 _gdtUser = username;
+                // Mã đúng → ghi nhớ ký tự chưa biết cho lần sau
+                GdtCaptchaSolver.Learn(_captchaSvg, captcha);
+                _captchaSvg = null;
 
                 bool remember = p?["remember"]?.GetValue<bool>() ?? false;
                 string? warn = null;
@@ -653,8 +666,32 @@ public sealed class FormV2 : Form
                 sync.Phase = phase;
                 await SendSyncProgressAsync(sync);
                 var seenType = new HashSet<string>();
-                var got = (await FetchAllAsync(from, to, type, count, sync))
-                    .Where(i => seenType.Add(InvoiceSearchResults.KeyOf(i))).ToList();
+                var fetched = new List<SearchResult>();
+                List<SearchResult> Dedup() => fetched.Where(i => seenType.Add(InvoiceSearchResults.KeyOf(i))).ToList();
+                try
+                {
+                    await FetchAllAsync(from, to, type, count, sync, fetched);
+                }
+                catch (Exception) when (fetched.Count > 0 && !string.IsNullOrEmpty(mst))
+                {
+                    // Lỗi giữa chừng: vẫn lưu phần đã lấy (Upsert chỉ thêm/cập nhật, không xóa gì), rồi báo lỗi như cũ
+                    var part = Dedup();
+                    part.ForEach(i => i.Loai_hoa_don = label);
+                    try
+                    {
+                        sync.Diff.Add(SyncDiff.Compare(before, part));
+                        store.Upsert(mst, part);
+                        sync.SavedTypes.Add($"{label} (một phần: {part.Count} HĐ)");
+                        Log($"Lỗi giữa chừng, đã lưu {part.Count} HĐ {label.ToLowerInvariant()} lấy được trước đó.");
+                        all.AddRange(part);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or ArgumentException)
+                    {
+                        Log($"Lưu phần đã lấy {label} lỗi: {ex.GetType().Name}: {ex.Message}");
+                    }
+                    throw;
+                }
+                var got = Dedup();
                 got.ForEach(i => i.Loai_hoa_don = label);
                 count.Done = true;
 
@@ -709,11 +746,58 @@ public sealed class FormV2 : Form
         }
     }
 
+    private const int SearchAttempts = 3;
+
+    /// <summary>
+    /// GET tới cổng thuế; quá giờ hoặc rớt mạng thì thử lại tối đa <see cref="SearchAttempts"/> lần cho đúng trang đó
+    /// (mạng chậm / cổng chậm không làm hỏng cả lần đồng bộ). Hết lượt thì báo lỗi tiếng Việt kèm kỳ đang lấy.
+    /// </summary>
+    private async Task<HttpResponseMessage> SendWithRetryAsync(string url, string what, SyncReport sync)
+    {
+        for (int attempt = 1; ; attempt++)
+        {
+            using var req = MakeReq(HttpMethod.Get, url);
+            try
+            {
+                var res = await _http!.SendAsync(req);
+                // Lỗi máy chủ tạm thời (500/502/503/504): thử lại trang đó như khi quá giờ
+                if ((int)res.StatusCode >= 500 && attempt < SearchAttempts)
+                {
+                    string body = await res.Content.ReadAsStringAsync();
+                    Log($"Cổng thuế trả HTTP {(int)res.StatusCode} ở {what} (lần {attempt}/{SearchAttempts}), lý do: {InvoiceSearchResults.ServerMessage(body) ?? "không rõ"}, phản hồi: {InvoiceDetailService.Truncate(body)}");
+                    res.Dispose();
+                    sync.Note = $"Cổng thuế báo lỗi tạm thời, đang thử lại ({attempt + 1}/{SearchAttempts})...";
+                    await SendSyncProgressAsync(sync);
+                    sync.Note = null;
+                    // Cổng quá tải: chờ lâu dần (10, 20 giây) cho máy chủ dữ liệu hồi lại
+                    await Task.Delay(TimeSpan.FromSeconds(10 * attempt));
+                    continue;
+                }
+                return res;
+            }
+            catch (Exception ex) when (ex is TaskCanceledException { InnerException: TimeoutException } or HttpRequestException)
+            {
+                bool timeout = ex is TaskCanceledException;
+                Log($"Gọi cổng thuế lỗi ở {what} (lần {attempt}/{SearchAttempts}): {(timeout ? $"quá {_http!.Timeout.TotalSeconds:0} giây" : ex.Message)}");
+                if (attempt >= SearchAttempts)
+                    throw new IOException(timeout
+                        ? $"Cổng thuế không phản hồi khi lấy {what} (đã chờ {_http!.Timeout.TotalMinutes:0} phút × {SearchAttempts} lần). Kiểm tra mạng / VPN rồi bấm Đồng bộ lại."
+                        : $"Mất kết nối tới cổng thuế khi lấy {what}: {ex.Message}. Kiểm tra mạng rồi bấm Đồng bộ lại.", ex);
+                sync.Note = timeout
+                    ? $"Cổng thuế phản hồi chậm, đang thử lại ({attempt + 1}/{SearchAttempts})..."
+                    : $"Mạng chập chờn, đang thử lại ({attempt + 1}/{SearchAttempts})...";
+                await SendSyncProgressAsync(sync);
+                sync.Note = null;
+                await Task.Delay(TimeSpan.FromSeconds(3 * attempt));
+            }
+        }
+    }
+
+    /// <param name="results">Danh sách của người gọi: lỗi giữa chừng thì phần đã lấy vẫn nằm trong đây để lưu.</param>
     private async Task<List<SearchResult>> FetchAllAsync(
-        DateTime from, DateTime to, InvoiceType type, SyncCount count, SyncReport sync)
+        DateTime from, DateTime to, InvoiceType type, SyncCount count, SyncReport sync, List<SearchResult> results)
     {
         const int pageSize = 50;
-        var results = new List<SearchResult>();
         var seen = new HashSet<string>();
         var endpoint = type == InvoiceType.Sold ? "query/invoices/sold" : "query/invoices/purchase";
         string typeLabel = type == InvoiceType.Sold ? "Bán ra" : "Mua vào";
@@ -733,8 +817,7 @@ public sealed class FormV2 : Form
             while (page < maxPages)
             {
                 string query = GdtApi.BuildSearchQuery(cur, end.AddDays(1).AddSeconds(-1), type, page, pageSize, state);
-                using var req = MakeReq(HttpMethod.Get, $"{GdtApi.BaseUrl}{endpoint}?{query}");
-                using var res = await _http!.SendAsync(req);
+                using var res = await SendWithRetryAsync($"{GdtApi.BaseUrl}{endpoint}?{query}", $"trang {page + 1} {monthLabel}", sync);
 
                 if (res.StatusCode == HttpStatusCode.Unauthorized)
                     throw new SessionExpiredException();
@@ -751,8 +834,10 @@ public sealed class FormV2 : Form
                 var (items, isEnd, failed) = InvoiceSearchResults.ParsePage(text);
                 if (failed)
                 {
-                    Log($"Lỗi trang {page + 1} {monthLabel}: HTTP {(int)res.StatusCode}, lý do: {InvoiceSearchResults.ParseError(text) ?? "không rõ"}, phản hồi: {InvoiceDetailService.Truncate(text)}");
-                    throw new IOException($"Cổng thuế trả lỗi khi lấy {monthLabel} (HTTP {(int)res.StatusCode}).");
+                    Log($"Lỗi trang {page + 1} {monthLabel}: HTTP {(int)res.StatusCode}, lý do: {InvoiceSearchResults.ServerMessage(text) ?? InvoiceSearchResults.ParseError(text) ?? "không rõ"}, phản hồi: {InvoiceDetailService.Truncate(text)}");
+                    throw new IOException((int)res.StatusCode >= 500
+                        ? $"Không lấy được {monthLabel} (HTTP {(int)res.StatusCode}, đã thử {SearchAttempts} lần): {InvoiceSearchResults.ExplainServerError(text)}."
+                        : $"Cổng thuế trả lỗi khi lấy {monthLabel} (HTTP {(int)res.StatusCode}).");
                 }
                 if (total == null && InvoiceSearchResults.ParseTotal(text) is int reported)
                 {

@@ -135,5 +135,25 @@ namespace E_Tax.Tests
             Assert.Contains("shdon", err);
             Assert.Null(InvoiceSearchResults.ParseError("{\"datas\":[]}"));
         }
+
+        // Phản hồi HTTP 500 thật của cổng (log máy khách 2026-12-07)
+        private const string DbTimeout = "{\"timestamp\":\"07/12/2026 16:41:20\",\"message\":\"Row retrieval response timeout of 10000, missing responses from nodes: [10.64.159.26]\",\"details\":\"\",\"path\":\"uri=/invoices/sold\",\"requestId\":\"d781d1cf\"}";
+
+        [Fact]
+        public void ServerMessage_ReadsPortalMessage()
+        {
+            Assert.StartsWith("Row retrieval response timeout", InvoiceSearchResults.ServerMessage(DbTimeout));
+            Assert.Null(InvoiceSearchResults.ServerMessage("<html>500</html>"));
+            Assert.Null(InvoiceSearchResults.ServerMessage(""));
+            Assert.Null(InvoiceSearchResults.ServerMessage("{\"datas\":[]}"));
+        }
+
+        [Fact]
+        public void ExplainServerError_TimeoutIsPortalOverload()
+        {
+            Assert.Contains("quá tải", InvoiceSearchResults.ExplainServerError(DbTimeout));
+            Assert.Contains("cổng thuế báo: Lỗi lạ", InvoiceSearchResults.ExplainServerError("{\"message\":\"Lỗi lạ\"}"));
+            Assert.Contains("phía cổng thuế", InvoiceSearchResults.ExplainServerError("<html>"));
+        }
     }
 }

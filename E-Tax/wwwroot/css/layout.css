@@ -324,6 +324,7 @@
   overflow-x: auto;   /* scroll ngang khi cột tràn */
   overflow-y: auto;
   position: relative;
+  background: #fff;   /* bảng nền trắng, không lộ nền xám của app */
 }
 
 #grid {
@@ -335,7 +336,7 @@
 #grid thead { position: sticky; top: 0; z-index: 5; }
 
 #grid thead tr.col-header th {
-  background: #f7f8fa;
+  background: #fff;
   border-bottom: 1px solid var(--border);
   padding: 0 8px;
   height: 36px;
@@ -374,6 +375,16 @@
 }
 .filter-input:focus { border-color: var(--accent); background: #fff; box-shadow: 0 0 0 2px rgba(59,130,246,.12); }
 .filter-input::placeholder { color: #c0c4cc; }
+/* Ô lọc: chỉ có kính lúp, ẩn khi đang gõ/có giá trị */
+#grid .filter-input[data-filter] {
+  padding-left: 22px;
+  background: #f7f8fa url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%239ca3af' stroke-width='2.5' stroke-linecap='round'%3E%3Ccircle cx='11' cy='11' r='7'/%3E%3Cpath d='m20 20-3.5-3.5'/%3E%3C/svg%3E") no-repeat 7px center;
+}
+#grid .filter-input[data-filter]:focus { background-color: #fff; }
+
+/* ── Viền từng ô ── */
+#grid tbody td { border-right: 1px solid #eceef2; }
+#grid tbody td { border-bottom: 1px solid #eceef2; }
 
 .filter-select {
   width: 100%;
@@ -391,7 +402,7 @@
   cursor: pointer;
   transition: background .08s;
 }
-#grid tbody tr:hover { background: #f0f4ff; }
+/* Không tô khi rê chuột: chỉ hàng được bấm chọn mới có nền */
 #grid tbody tr.selected { background: #e8f0fe; }
 
 #grid tbody td {
@@ -752,6 +763,12 @@
   background: transparent;
 }
 .col-resizer:hover, .col-resizer.resizing { background: var(--accent); opacity: .4; border-radius: 2px; }
+/* Vạch kéo đổi độ rộng: nét đậm ngắn ở giữa mép phải tiêu đề */
+.col-resizer::after {
+  content: ''; position: absolute; right: 2px; top: 30%; bottom: 30%;
+  width: 2px; border-radius: 1px; background: #c3c9d4;
+}
+#grid thead tr.col-header th:hover .col-resizer::after { background: var(--accent); }
 #grid thead tr.col-header th { position: relative; overflow: visible; }
 
 /* ── Column settings panel ── */
@@ -815,7 +832,7 @@
   gap: 2px;
 }
 .kpi-cell .kpi-label { font-size: 12px; color: var(--text-muted); font-weight: 600; letter-spacing: .2px; }
-.kpi-cell .kpi-val { font-size: 20px; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; line-height: 1.25; }
+.kpi-cell .kpi-val { font-size: 20px; font-weight: 600; color: var(--text); font-variant-numeric: tabular-nums; line-height: 1.25; }
 .kpi-cell .kpi-sub { font-size: 12.5px; color: var(--text-muted); font-variant-numeric: tabular-nums; }
 .kpi-att { cursor: default; }
 .kpi-att.warn { cursor: pointer; }
@@ -954,3 +971,42 @@
 .sp-ch-st b { color: #7c3aed; }
 .sp-ch-arrow { color: #9ca3af; }
 .sp-ch-more { font-size: 11.5px; color: #6b7280; margin-top: 4px; }
+/* ── Tiêu đề bảng: nền trắng, chỉ tô khi rê chuột / bấm; ngăn cột chỉ bằng vạch kéo ngắn ── */
+#grid thead tr.col-header th { transition: background .08s; }
+#grid thead tr.col-header th:hover,
+#grid thead tr.col-header th:active { background: #f3f6fb; }
+
+/* ── Căn lề theo chuẩn bảng dữ liệu: chữ trái, số phải, mã/ngày/trạng thái/nhãn ngắn giữa ── */
+#grid thead tr.col-header th.col-chuathue, #grid td.col-chuathue,
+#grid thead tr.col-header th.col-thue,     #grid td.col-thue,
+#grid thead tr.col-header th.col-chietkhau,#grid td.col-chietkhau,
+#grid thead tr.col-header th.col-tien,     #grid td.col-tien { text-align: right; }
+#grid thead tr.col-header th.col-chk,   #grid td.col-chk,
+#grid thead tr.col-header th.col-stt,   #grid td.col-stt,
+#grid thead tr.col-header th.col-tthai, #grid td.col-tthai,
+#grid thead tr.col-header th.col-mst,   #grid td.col-mst,
+#grid thead tr.col-header th.col-mstnm, #grid td.col-mstnm,
+#grid thead tr.col-header th.col-khms,  #grid td.col-khms,
+#grid thead tr.col-header th.col-ky,    #grid td.col-ky,
+#grid thead tr.col-header th.col-so,    #grid td.col-so,
+#grid thead tr.col-header th.col-ngay,  #grid td.col-ngay,
+#grid thead tr.col-header th.col-ngayky,#grid td.col-ngayky,
+#grid thead tr.col-header th.col-dvtte, #grid td.col-dvtte,
+#grid thead tr.col-header th.col-hdgoc, #grid td.col-hdgoc,
+#grid thead tr.col-header th.col-loai,  #grid td.col-loai { text-align: center; }
+/* Chừa chỗ cho vạch kéo, chữ tiêu đề căn phải không chạm vạch */
+#grid thead tr.col-header th { padding-right: 14px; }
+/* Mã xác nhận do app tự đọc */
+#inp-captcha.auto-filled { background: #f0fdf4; border-color: #86efac; letter-spacing: 1px; }
+/* Đang tải ảnh captcha: khung sáng + vòng xoay thay cho khối tối */
+.captcha-loading {
+  width: 120px; height: 34px; border-radius: 5px; box-sizing: border-box;
+  display: flex; align-items: center; justify-content: center; gap: 6px;
+  background: #f3f4f6; border: 1px dashed #d1d5db; color: #6b7280; font-size: 11.5px;
+}
+.captcha-spin {
+  width: 12px; height: 12px; border-radius: 50%;
+  border: 2px solid #d1d5db; border-top-color: var(--accent);
+  animation: captcha-spin .8s linear infinite;
+}
+@keyframes captcha-spin { to { transform: rotate(360deg); } }

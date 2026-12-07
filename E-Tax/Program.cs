@@ -45,6 +45,8 @@ namespace E_Tax
             }
             // Branch feat/v2-webview2: chạy giao diện WebView2 mới
             // Để chạy giao diện cũ: switch sang branch feat/v1-desktop
+            // Máy chưa có WebView2 thì cài bằng bộ cài Microsoft đóng kèm, không bắt người dùng tự tải
+            if (!WebView2Runtime.Ensure()) return;
             Application.Run(new FormV2());
         }
     }

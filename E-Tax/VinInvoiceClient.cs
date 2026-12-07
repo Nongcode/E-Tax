@@ -83,7 +83,7 @@ namespace E_Tax
             _http = new HttpClient(handler)
             {
                 BaseAddress = new Uri(BaseUrl),
-                Timeout = TimeSpan.FromSeconds(30),
+                Timeout = TimeSpan.FromMinutes(5),
             };
             _http.DefaultRequestHeaders.Add("Accept-Language", "vi");
         }

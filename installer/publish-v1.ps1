@@ -1,4 +1,4 @@
-﻿# Đóng gói E-Tax V1: publish self-contained win-x64, kiểm tra file bí mật, nén ZIP, biên dịch installer nếu có Inno Setup.
+﻿# Đóng gói E-Tax: publish win-x64 (không kèm .NET), kiểm tra file bí mật, nén ZIP, biên dịch installer nếu có Inno Setup.
 # Chạy: powershell -NoProfile -ExecutionPolicy Bypass -File installer\publish-v1.ps1
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -24,8 +24,22 @@ Write-Host "Phien ban: $version"
 
 if (Test-Path -LiteralPath $publishDir) { Remove-Item -LiteralPath $publishDir -Recurse -Force }
 
-& dotnet publish $csproj -c Release -r win-x64 --self-contained true -o $publishDir
+# Không kèm .NET (gói nhỏ): bộ cài E-Tax-Setup.exe tự tải .NET 8 Desktop Runtime nếu máy chưa có.
+& dotnet publish $csproj -c Release -r win-x64 --self-contained false -o $publishDir
 if ($LASTEXITCODE -ne 0) { Write-Host 'dotnet publish that bai.' -ForegroundColor Red; exit 1 }
+
+# Bộ cài WebView2 Runtime chính thức của Microsoft (Evergreen Bootstrapper ~2 MB) đóng kèm:
+# máy chưa có WebView2 thì app hỏi rồi tự cài, người dùng không phải tự đi tải.
+$redist = Join-Path $PSScriptRoot 'redist\MicrosoftEdgeWebview2Setup.exe'
+if (-not (Test-Path -LiteralPath $redist)) {
+    New-Item -ItemType Directory -Force -Path (Split-Path $redist) | Out-Null
+    Invoke-WebRequest -Uri 'https://go.microsoft.com/fwlink/p/?LinkId=2124703' -OutFile $redist -UseBasicParsing
+}
+$sig = Get-AuthenticodeSignature -LiteralPath $redist
+if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notlike '*O=Microsoft Corporation*') {
+    Write-Host 'DUNG: bo cai WebView2 khong co chu ky hop le cua Microsoft.' -ForegroundColor Red; exit 1
+}
+Copy-Item -LiteralPath $redist -Destination $publishDir -Force
 
 # Kiểm tra file bí mật chỉ theo tên file; không đọc nội dung, không xóa.
 $secrets = @(Get-ChildItem -LiteralPath $publishDir -Recurse -File -Force | Where-Object {

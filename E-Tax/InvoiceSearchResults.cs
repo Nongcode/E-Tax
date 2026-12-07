@@ -95,6 +95,32 @@ namespace E_Tax
             }
         }
 
+        /// <summary>Câu báo lỗi cổng trả kèm (trường "message"), cắt tối đa 200 ký tự; null nếu không có.</summary>
+        public static string? ServerMessage(string? json)
+        {
+            if (string.IsNullOrWhiteSpace(json)) return null;
+            try
+            {
+                using var doc = JsonDocument.Parse(json);
+                if (doc.RootElement.ValueKind == JsonValueKind.Object
+                    && doc.RootElement.TryGetProperty("message", out var m)
+                    && m.ValueKind == JsonValueKind.String
+                    && m.GetString() is { Length: > 0 } msg)
+                    return msg.Length > 200 ? msg[..200] + "…" : msg;
+            }
+            catch (JsonException) { }
+            return null;
+        }
+
+        /// <summary>Giải thích lỗi máy chủ của cổng bằng tiếng Việt cho người dùng.</summary>
+        public static string ExplainServerError(string? json)
+        {
+            string? msg = ServerMessage(json);
+            if (msg != null && msg.Contains("timeout", StringComparison.OrdinalIgnoreCase))
+                return "máy chủ dữ liệu của cổng thuế đang quá tải (truy vấn quá giờ). Đây là lỗi phía cổng thuế, hãy đồng bộ lại sau ít phút";
+            return msg != null ? "cổng thuế báo: " + msg : "lỗi phía cổng thuế, hãy đồng bộ lại sau ít phút";
+        }
+
         /// <summary>Đọc con trỏ trang tiếp theo (trường "state"); null nếu không có.</summary>
         public static string? ParseState(string json)
         {

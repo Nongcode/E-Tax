@@ -72,6 +72,7 @@ const state = {
   sortCol: 'Ngay_lap',
   sortDir: 'desc',
   filters: {},
+  colFilters: {},
   loggedIn: false,
   auth: { gdt: false, viettel: false },   // còn phiên hợp lệ theo từng nguồn
   lastUsername: '',
@@ -134,12 +135,10 @@ function statusBadge(inv) {
 /* ── KPI bar ── */
 // Khớp TaxableInvoices.IsIncluded bên C#: gốc, thay thế, điều chỉnh, bị điều chỉnh được tính; bị thay thế, bị hủy, không rõ thì không
 const isTaxable = inv => [1, 2, 3, 5].includes(inv.Trang_thai_hoa_don);
-const NONCASH_THRESHOLD = 5000000; // NonCashPaymentRule.Threshold
 const invTotal = i => i.Tong_tien_thanh_toan ?? ((i.Tong_tien_chua_thue || 0) + (i.Tong_tien_thue || 0));
 
 /**
- * Hóa đơn cần chú ý: trạng thái bất thường (bị thay thế, bị điều chỉnh, đã hủy, sai sót, không rõ)
- * và HĐ mua vào từ 5 triệu (cộng gộp cùng người bán, cùng ngày — như NonCashPaymentRule) cần chứng từ không dùng tiền mặt.
+ * Hóa đơn cần chú ý: chỉ trạng thái bất thường (bị thay thế, bị điều chỉnh, đã hủy, sai sót, không rõ).
  * Trả về Map id → lý do.
  */
 function attentionOf(list) {
@@ -153,18 +152,6 @@ function attentionOf(list) {
     else if (s === 6) add(inv, 'Đã hủy');
     else if (![1, 2, 3].includes(s)) add(inv, 'Không rõ trạng thái');
   }
-  const groups = new Map();
-  for (const inv of list) {
-    if (inv.Loai_hoa_don !== 'Mua vào' || !isTaxable(inv) || inv.Ky_hieu_ma_so == 2) continue;
-    const day = String(inv.Ngay_lap || '').slice(0, 10);
-    if (!day) continue;
-    const k = (inv.Ma_so_thue || '') + '|' + day;
-    if (!groups.has(k)) groups.set(k, []);
-    groups.get(k).push(inv);
-  }
-  for (const g of groups.values())
-    if (g.reduce((s, i) => s + invTotal(i), 0) >= NONCASH_THRESHOLD)
-      g.forEach(inv => add(inv, 'Mua vào từ 5 triệu: cần chứng từ thanh toán không dùng tiền mặt'));
   return out;
 }
 
@@ -192,10 +179,8 @@ function updateKpi() {
   const parts = [];
   const bad = n(/Bị thay thế|Bị điều chỉnh|Đã hủy|sai sót/);
   const unknown = n(/Không rõ/);
-  const cash = n(/5 triệu/);
   if (bad) parts.push(`${bad} bị thay thế/điều chỉnh/hủy`);
   if (unknown) parts.push(`${unknown} không rõ trạng thái`);
-  if (cash) parts.push(`${cash} mua vào ≥ 5tr`);
   $('kpi-att').textContent     = att.size + ' HĐ';
   $('kpi-att-sub').textContent = parts.join(' · ') || 'Không có';
   const cell = $('kpi-att-cell');
@@ -230,16 +215,12 @@ function renderHeader() {
     </div>
     <input type="hidden" id="filter-loai-col" value="all">`;
 
+  // Ô lọc chung cho mọi cột (dùng chung cổng thuế + SInvoice): so khớp với chữ đang hiển thị trong cột
   const filterCellFor = key => {
-    switch(key) {
-      case 'mst':   return `<input class="filter-input" id="filter-mst" placeholder="Lọc MST...">`;
-      case 'so':    return `<input class="filter-input" id="filter-so" placeholder="Số HĐ...">`;
-      case 'ncc':   return `<input class="filter-input" id="filter-ncc" placeholder="Lọc tên...">`;
-      case 'mstnm': return `<input class="filter-input" id="filter-mstnm" placeholder="MST người mua...">`;
-      case 'tennm': return `<input class="filter-input" id="filter-tennm" placeholder="Tên người mua...">`;
-      case 'loai':  return loaiColHtml;
-      default:      return '';
-    }
+    if (key === 'loai') return loaiColHtml;
+    if (key === 'chk' || key === 'stt') return '';
+    const v = (state.colFilters[key] || '').replace(/"/g, '&quot;');
+    return `<input class="filter-input" data-filter="${key}" value="${v}" aria-label="Lọc ${colLabel(key)}" title="Lọc ${colLabel(key)}">`;
   };
 
   colHdr.innerHTML = state.colOrder
@@ -249,8 +230,7 @@ function renderHeader() {
       if (k === 'chk') return `<th class="col-chk"><input type="checkbox" id="chk-all" class="row-check"></th>`;
       const resizer = !def.fixed ? `<div class="col-resizer" data-col="${k}"></div>` : '';
       const sort = def.sortable ? ' sortable' : '';
-      const align = k === 'tien' ? ' style="text-align:right"' : '';
-      return `<th class="col-${k}${sort}"${align}>${colLabel(k)}${resizer}</th>`;
+      return `<th class="col-${k}${sort}">${colLabel(k)}${resizer}</th>`;
     }).join('');
 
   filterHdr.innerHTML = state.colOrder
@@ -358,16 +338,27 @@ function updateStatusBar() {
 }
 
 /* ── Filter ── */
+/* ── Lọc theo cột: chữ hiển thị, không phân biệt hoa/thường và dấu; số tiền so theo chữ số ── */
+const normText = t => String(t ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/đ/g, 'd').replace(/Đ/g, 'D').toLowerCase().trim();
+const digitsOf = t => String(t ?? '').replace(/\D/g, '');
+const AMOUNT_COLS = new Set(['chuathue', 'thue', 'chietkhau', 'tien']);
+const cellTextBox = document.createElement('div');
+function cellText(inv, key) {
+  cellTextBox.innerHTML = `<table><tr>${cellFor(inv, key, 0)}</tr></table>`;
+  return cellTextBox.textContent;
+}
+function colMatches(inv, key, q, d) {
+  const text = cellText(inv, key);
+  if (normText(text).includes(q)) return true;
+  return AMOUNT_COLS.has(key) && d.length > 0 && digitsOf(text).includes(d);
+}
+
 function applyFilters() {
   const f = state.filters;
+  const active = Object.entries(state.colFilters).map(([k, q]) => [k, normText(q), digitsOf(q)]).filter(([, q]) => q);
   state.filtered = state.invoices.filter(inv => {
-    if (f.mst    && !inv.Ma_so_thue?.includes(f.mst)) return false;
-    if (f.ncc    && !inv.Thong_tin_hoa_don?.toLowerCase().includes(f.ncc.toLowerCase())) return false;
-    if (f.so     && !String(inv.So_hoa_don ?? '').includes(f.so)) return false;
-    if (f.mstnm  && !inv.Ma_so_thue_nguoi_mua?.includes(f.mstnm)) return false;
-    if (f.tennm  && !inv.Ten_nguoi_mua?.toLowerCase().includes(f.tennm.toLowerCase())) return false;
-    if (f.loai   && f.loai !== 'all' && inv.Loai_hoa_don !== f.loai) return false;
-    return true;
+    if (f.loai && f.loai !== 'all' && inv.Loai_hoa_don !== f.loai) return false;
+    return active.every(([k, q, d]) => colMatches(inv, k, q, d));
   });
   // Tính trên tập đã lọc (trước lọc "cần chú ý") để nhóm mua vào cùng người bán/ngày không bị cắt
   state.attention = attentionOf(state.filtered);
@@ -602,6 +593,7 @@ bridge.on('searchResult', ({ invoices, total, error, sync }) => {
   state.invoices = invoices;
   state.selected.clear();
   state.filters = {};
+  state.colFilters = {};
   applyFilters();
   updateTabCounts();
   state.searching = false;
@@ -621,9 +613,20 @@ function updateTabCounts() {
 }
 
 /* ── Login ── */
-bridge.on('captchaLoaded', ({ key, svg }) => {
+bridge.on('captchaLoaded', ({ key, svg, guess }) => {
   window._captchaKey = key;
   $('captcha-img').innerHTML = svg;
+  // App tự đọc mã trên máy; người dùng vẫn sửa được nếu sai
+  const inp = $('inp-captcha');
+  if (inp) inp.placeholder = 'Nhập mã';
+  if (guess && inp) {
+    // Ảnh mới nào cũng điền lại mã đọc được
+    inp.value = guess;
+    inp.classList.add('auto-filled');
+    if ($('inp-user').value.trim() && $('inp-pass').value && document.activeElement === inp) $('btn-login')?.focus();
+  } else {
+    inp?.classList.remove('auto-filled');
+  }
 });
 
 bridge.on('loginResult', ({ ok, error, username, expires }) => {
@@ -903,8 +906,13 @@ function doLogin() {
   }
 }
 
+const CAPTCHA_LOADING = '<div class="captcha-loading"><span class="captcha-spin"></span>Đang tải mã…</div>';
+
 function refreshCaptcha() {
-  $('captcha-img').innerHTML = '<div style="width:120px;height:36px;background:#1a2235;border-radius:4px"></div>';
+  // Mã cũ không dùng được với ảnh mới → xóa, chờ mã mới tự điền
+  const inp = $('inp-captcha');
+  if (inp) { inp.value = ''; inp.placeholder = 'Đang tải mã…'; inp.classList.remove('auto-filled'); }
+  $('captcha-img').innerHTML = CAPTCHA_LOADING;
   bridge.send('loadCaptcha', {});
 }
 
@@ -942,10 +950,11 @@ function toggleSelectAll(checked) {
 
 /* ── Filter inputs ── */
 function setupFilterInputs() {
-  ['filter-mst','filter-ncc','filter-so','filter-mstnm','filter-tennm'].forEach(id => {
-    $(id)?.addEventListener('input', e => {
-      const key = id.replace('filter-','');
-      state.filters[key] = e.target.value;
+  document.querySelectorAll('#grid .filter-input[data-filter]').forEach(el => {
+    el.addEventListener('input', e => {
+      const key = e.target.dataset.filter;
+      if (e.target.value.trim()) state.colFilters[key] = e.target.value;
+      else delete state.colFilters[key];
       applyFilters();
     });
   });
@@ -1389,6 +1398,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   $('btn-login')?.addEventListener('click', doLogin);
   $('inp-captcha')?.addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });
+  $('inp-captcha')?.addEventListener('input', e => { e.target.classList.remove('auto-filled'); });
   $('btn-refresh-captcha')?.addEventListener('click', refreshCaptcha);
   $('chk-all')?.addEventListener('change', e => toggleSelectAll(e.target.checked));
   $('btn-search')?.addEventListener('click', doSearch);

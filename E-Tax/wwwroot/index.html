@@ -1,11 +1,11 @@
-﻿<!DOCTYPE html>
+<!DOCTYPE html>
 <html lang="vi">
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>E-Tax</title>
 <link rel="stylesheet" href="css/theme.css?v=7">
-<link rel="stylesheet" href="css/layout.css?v=15">
+<link rel="stylesheet" href="css/layout.css?v=25">
 <style>
 /* Ẩn icon eye mặc định của Chromium/Edge trong input password */
 input[type="password"]::-webkit-credentials-auto-fill-button,
@@ -27,7 +27,7 @@ input[type="password"]::-ms-clear { display: none !important; }
       <li>Lưu trên máy, mở lại không cần mạng</li>
       <li>Xuất Excel, in PDF, tải hóa đơn gốc</li>
     </ul>
-    <div class="wl-ver">E-Tax v2.0</div>
+    <div class="wl-ver">E-Tax</div>
   </section>
   <section class="wl-pick">
     <h3>Chọn hồ sơ</h3>
@@ -173,7 +173,7 @@ input[type="password"]::-ms-clear { display: none !important; }
       </button>
       <div class="tab-spacer"></div>
       <button class="toolbar-btn" onclick="doExportExcel()">
-        <span data-ico="list"></span> Xuất danh sách
+        <span data-ico="list"></span> Xuất Excel
       </button>
       <button class="toolbar-btn" id="btn-export-all">
         <span data-ico="package"></span> Tải HĐ gốc
@@ -304,7 +304,7 @@ input[type="password"]::-ms-clear { display: none !important; }
           <div class="sb-item">Đã chọn: <span class="val" id="sb-sel">0</span></div>
           <div class="sb-right">
             <span id="sb-license" style="color:var(--text-dim);font-size:11px"></span>
-            <span style="color:var(--text-dim)">E-Tax v2.0</span>
+            <span style="color:var(--text-dim)">E-Tax</span>
             <div class="src-wrap" id="src-wrap">
               <button class="src-chip" id="src-chip" onclick="toggleSrcMenu()" title="Nguồn dữ liệu">
                 <span class="src-dot"></span><span id="src-label">Tổng cục Thuế</span><span class="h-caret">▾</span>
@@ -410,7 +410,7 @@ input[type="password"]::-ms-clear { display: none !important; }
           <input id="inp-captcha" type="text" placeholder="Nhập mã" maxlength="8" style="flex:1;height:34px;padding:0 10px;">
           <div id="captcha-img" onclick="refreshCaptcha()" title="Nhấn để làm mới"
                style="height:34px;min-width:110px;border-radius:5px;background:#fff;overflow:hidden;cursor:pointer;display:flex;align-items:center;justify-content:center;">
-            <div style="width:110px;height:34px;background:#1a2235;border-radius:4px"></div>
+            <div class="captcha-loading"><span class="captcha-spin"></span>Đang tải mã…</div>
           </div>
           <button onclick="refreshCaptcha()" id="btn-refresh-captcha"
                   style="width:32px;height:32px;border-radius:6px;border:none;outline:none;background:transparent;-webkit-appearance:none;display:flex;align-items:center;justify-content:center;color:var(--text-muted);cursor:pointer;"
@@ -460,6 +460,6 @@ input[type="password"]::-ms-clear { display: none !important; }
 
 <script src="js/icons.js?v=5"></script>
 <script src="js/bridge.js?v=9"></script>
-<script src="js/app.js?v=29"></script>
+<script src="js/app.js?v=35"></script>
 </body>
 </html>

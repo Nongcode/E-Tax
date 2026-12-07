@@ -371,3 +371,6 @@ E-Tax/appsettings.json
 *.private.pem
 .playwright-mcp/
 CLAUDE.local.md
+
+# Bộ cài WebView2 của Microsoft: script đóng gói tự tải + kiểm chữ ký
+installer/redist/
