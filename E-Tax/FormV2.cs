@@ -112,6 +112,9 @@ public sealed class FormV2 : Form
             "deleteProfile"   => HandleDeleteProfileAsync(payload),
             "openProfile"     => HandleOpenProfileAsync(payload),
             "logout"          => HandleLogoutAsync(),
+            "appInfo"         => SendJs("appInfo", new { version = AppUpdater.CurrentVersion.ToString(3) }),
+            "checkUpdate"     => HandleCheckUpdateAsync(),
+            "installUpdate"   => HandleInstallUpdateAsync(),
             _                 => Task.CompletedTask
         };
     }
@@ -793,14 +796,47 @@ public sealed class FormV2 : Form
         }
     }
 
+    /// <summary>
+    /// Các nguồn tra cứu của cổng cho một loại HĐ, giống các lựa chọn trên trang tra cứu hoadondientu:
+    /// bán ra gồm HĐ điện tử và HĐ khởi tạo từ máy tính tiền (sco-query); mua vào gồm "Đã cấp mã hóa đơn" (ttxly 5),
+    /// "Cục Thuế đã nhận không mã" (6) và "Cục Thuế đã nhận HĐ có mã khởi tạo từ máy tính tiền" (sco-query, 8).
+    /// Nguồn đầu là chính: lỗi thì dừng đồng bộ; nguồn phụ lỗi chỉ cảnh báo để không mất phần đã lấy.
+    /// </summary>
+    internal static IReadOnlyList<(string Prefix, string? Ttxly, string Label)> SearchSources(InvoiceType type) =>
+        type == InvoiceType.Sold
+            ? [("query", null, ""), ("sco-query", null, "máy tính tiền")]
+            : [("query", "5", "đã cấp mã"), ("query", "6", "không mã"), ("sco-query", "8", "máy tính tiền")];
+
     /// <param name="results">Danh sách của người gọi: lỗi giữa chừng thì phần đã lấy vẫn nằm trong đây để lưu.</param>
     private async Task<List<SearchResult>> FetchAllAsync(
         DateTime from, DateTime to, InvoiceType type, SyncCount count, SyncReport sync, List<SearchResult> results)
     {
-        const int pageSize = 50;
         var seen = new HashSet<string>();
-        var endpoint = type == InvoiceType.Sold ? "query/invoices/sold" : "query/invoices/purchase";
-        string typeLabel = type == InvoiceType.Sold ? "Bán ra" : "Mua vào";
+        var sources = SearchSources(type);
+        for (int s = 0; s < sources.Count; s++)
+        {
+            var src = sources[s];
+            try
+            {
+                await FetchSourceAsync(from, to, type, src.Prefix, src.Ttxly, src.Label, count, sync, results, seen);
+            }
+            catch (IOException ex) when (s > 0)
+            {
+                // Nguồn phụ (không mã / máy tính tiền) lỗi: giữ phần đã lấy, báo để đồng bộ lại
+                Log($"Bỏ qua nguồn phụ {src.Prefix} {src.Label}: {ex.Message}");
+                sync.Warnings.Add($"Chưa lấy được hóa đơn {(type == InvoiceType.Sold ? "bán ra" : "mua vào")} {src.Label}: {ex.Message}");
+            }
+        }
+        return results;
+    }
+
+    private async Task FetchSourceAsync(DateTime from, DateTime to, InvoiceType type, string prefix, string? ttxly, string label,
+        SyncCount count, SyncReport sync, List<SearchResult> results, HashSet<string> seen)
+    {
+        const int pageSize = 50;
+        bool mtt = prefix == "sco-query";
+        var endpoint = $"{prefix}/invoices/{(type == InvoiceType.Sold ? "sold" : "purchase")}";
+        string typeLabel = (type == InvoiceType.Sold ? "Bán ra" : "Mua vào") + (label.Length > 0 ? $" ({label})" : "");
 
         // Chia lát 30 ngày (giới hạn API)
         var cur = from;
@@ -814,9 +850,10 @@ public sealed class FormV2 : Form
             string? state = null;     // con trỏ trang tiếp theo; cổng bỏ qua "page"
             int? total = null;        // số HĐ cổng báo cho lát này
             int sliceCount = 0;
+            var sliceSeen = new HashSet<string>(); // phát hiện cổng trả lại trang cũ, riêng từng nguồn
             while (page < maxPages)
             {
-                string query = GdtApi.BuildSearchQuery(cur, end.AddDays(1).AddSeconds(-1), type, page, pageSize, state);
+                string query = GdtApi.BuildSearchQuery(cur, end.AddDays(1).AddSeconds(-1), type, page, pageSize, state, ttxly);
                 using var res = await SendWithRetryAsync($"{GdtApi.BaseUrl}{endpoint}?{query}", $"trang {page + 1} {monthLabel}", sync);
 
                 if (res.StatusCode == HttpStatusCode.Unauthorized)
@@ -846,8 +883,10 @@ public sealed class FormV2 : Form
                 }
                 if (isEnd || items == null) break;
 
-                var fresh = items.Where(i => seen.Add(InvoiceSearchResults.KeyOf(i))).ToList();
-                results.AddRange(fresh);
+                var fresh = items.Where(i => sliceSeen.Add(InvoiceSearchResults.KeyOf(i))).ToList();
+                var added = fresh.Where(i => seen.Add(InvoiceSearchResults.KeyOf(i))).ToList();
+                if (mtt) added.ForEach(i => i.May_tinh_tien = true);
+                results.AddRange(added);
                 sliceCount += fresh.Count;
                 count.Got += fresh.Count;
                 await SendSyncProgressAsync(sync);
@@ -861,10 +900,10 @@ public sealed class FormV2 : Form
             {
                 Log($"{monthLabel} ({cur:dd/MM}–{end:dd/MM}): chỉ lấy được {sliceCount}/{expected} HĐ cổng báo.");
                 sync.Warnings.Add($"{monthLabel}: chỉ lấy được {sliceCount}/{expected} hóa đơn cổng báo. Hãy đồng bộ lại kỳ này.");
-            }            Log($"{monthLabel} ({cur:dd/MM}–{end:dd/MM}): {sliceCount}/{total?.ToString() ?? "?"} HĐ, {results.Count} HĐ cộng dồn");
+            }
+            Log($"{monthLabel} ({cur:dd/MM}–{end:dd/MM}): {sliceCount}/{total?.ToString() ?? "?"} HĐ, {results.Count} HĐ cộng dồn");
             cur = end.AddDays(1);
         }
-        return results;
     }
 
     // ── Viettel VinInvoice ───────────────────────────────────────────────────
@@ -992,6 +1031,51 @@ public sealed class FormV2 : Form
 
     private Task Notify(string msg, string type = "info") => SendJs("notify", new { msg, type });
 
+    // ── Cập nhật app (chỉ khi người dùng bấm) ──────────────────────────────
+    private AppRelease? _release;
+    private bool _updating;
+    private static readonly HttpClient UpdateHttp = new() { Timeout = TimeSpan.FromMinutes(10) };
+
+    private async Task HandleCheckUpdateAsync()
+    {
+        string current = AppUpdater.CurrentVersion.ToString(3);
+        try
+        {
+            _release = await AppUpdater.GetLatestAsync(UpdateHttp, CancellationToken.None);
+            bool available = _release != null && _release.Version > AppUpdater.CurrentVersion;
+            Log($"Kiểm tra cập nhật: đang dùng {current}, bản mới nhất {_release?.Version.ToString(3) ?? "không có"}.");
+            await SendJs("updateInfo", new { current, latest = _release?.Version.ToString(3), notes = _release?.Notes, available });
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException)
+        {
+            Log($"Kiểm tra cập nhật lỗi: {ex.GetType().Name}: {ex.Message}");
+            await SendJs("updateInfo", new { current, error = "Không kiểm tra được bản mới. Kiểm tra kết nối mạng rồi thử lại." });
+        }
+    }
+
+    private async Task HandleInstallUpdateAsync()
+    {
+        if (_updating || _release == null || _release.Version <= AppUpdater.CurrentVersion) return;
+        _updating = true;
+        try
+        {
+            string setup = await AppUpdater.DownloadAsync(UpdateHttp, _release,
+                pct => BeginInvoke(() => SendJs("updateProgress", new { pct })), CancellationToken.None);
+            Log($"Đã tải bản {_release.Version.ToString(3)}, chạy bộ cài và đóng app.");
+            await SendJs("updateProgress", new { pct = 100, installing = true });
+            AppUpdater.RunInstaller(setup);
+            await Task.Delay(800);
+            Close();
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or IOException
+                                   or UnauthorizedAccessException or System.ComponentModel.Win32Exception)
+        {
+            Log($"Cập nhật lỗi: {ex.GetType().Name}: {ex.Message}");
+            await SendJs("updateProgress", new { error = ex is IOException io && io.Message.Contains("SHA-256") ? io.Message : "Tải bản cập nhật không thành công. Kiểm tra mạng rồi thử lại." });
+        }
+        finally { _updating = false; }
+    }
+
     private static string InvoiceName(SearchResult inv) => $"{inv.Ky_hieu_hoa_don}-{inv.So_hoa_don}";
 
     private SearchResult? ShownInvoice(JsonNode? p)
@@ -1021,7 +1105,7 @@ public sealed class FormV2 : Form
     {
         if (!inv.HasLookupKeys()) return "thiếu thông tin hóa đơn";
         EnsureHttp();
-        string url = GdtApi.BaseUrl + "query/invoices/export-xml" +
+        string url = GdtApi.BaseUrl + GdtApi.QueryPrefix(inv) + "/invoices/export-xml" +
                      $"?nbmst={Uri.EscapeDataString(inv.Ma_so_thue)}" +
                      $"&khhdon={Uri.EscapeDataString(inv.Ky_hieu_hoa_don)}" +
                      $"&shdon={inv.So_hoa_don!.Value}&khmshdon={inv.Ky_hieu_ma_so!.Value}";

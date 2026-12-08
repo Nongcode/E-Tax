@@ -50,5 +50,31 @@
         {
             Assert.EndsWith(";ttxly==5", GdtApi.BuildSearchQuery(From, To, InvoiceType.Bought, 0, 50));
         }
+
+        // Máy khách thiếu HĐ "Cục Thuế đã nhận không mã" và "máy tính tiền" (2026-12-08)
+        [Fact]
+        public void MuaVao_TheoTrangThaiXuLy()
+        {
+            Assert.EndsWith(";ttxly==6", GdtApi.BuildSearchQuery(From, To, InvoiceType.Bought, 0, 50, null, "6"));
+            Assert.DoesNotContain("ttxly", GdtApi.BuildSearchQuery(From, To, InvoiceType.Sold, 0, 50, null, "8"));
+        }
+
+        [Fact]
+        public void NguonTraCuu_DuCacLuaChonCuaCong()
+        {
+            Assert.Equal(new[] { "query|5", "query|6", "sco-query|8" },
+                FormV2.SearchSources(InvoiceType.Bought).Select(s => $"{s.Prefix}|{s.Ttxly}"));
+            Assert.Equal(new[] { "query|", "sco-query|" },
+                FormV2.SearchSources(InvoiceType.Sold).Select(s => $"{s.Prefix}|{s.Ttxly}"));
+        }
+
+        [Fact]
+        public void HoaDonMayTinhTien_TraCuuQuaSco()
+        {
+            var mtt = new SearchResult { May_tinh_tien = true };
+            Assert.Equal("sco-query", GdtApi.QueryPrefix(mtt));
+            Assert.Equal("query", GdtApi.QueryPrefix(new SearchResult()));
+            Assert.StartsWith("sco-query/invoices/detail?", GdtApi.BuildDetailUrl("0101", "C26MAA", 1, 1, mtt: true));
+        }
     }
 }

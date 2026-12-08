@@ -732,7 +732,7 @@ function renderProfiles() {
           <div class="wl-name" title="${escHtml(p.name)}">${escHtml(p.name)}</div>
           <div class="wl-meta">${meta}</div>
         </div>
-        <span class="wl-enter">Enter ↵</span>
+        <button class="wl-open" onclick="event.stopPropagation(); openProfileAt(${i})">Mở</button>
         <button class="wl-more" title="Tùy chọn" onclick="event.stopPropagation(); toggleCardMenu(${i})">⋯</button>
         <div class="wl-card-menu" id="wl-menu-${i}" onclick="event.stopPropagation()">
           <button onclick="renameProfile(${i})">Đổi tên</button>
@@ -1037,6 +1037,52 @@ function showLoginForSync() {
 function closeLogin() {
   $('login-overlay').classList.add('hidden');
 }
+
+/* ── Cập nhật app ── */
+bridge.on('appInfo', ({ version }) => { if (version) $('app-ver').textContent = 'E-Tax ' + version; });
+
+function checkUpdate() {
+  $('upd-msg').textContent = 'Đang kiểm tra bản mới…';
+  ['upd-notes', 'upd-bar', 'upd-install'].forEach(id => $(id).classList.add('hidden'));
+  $('upd-close').classList.remove('hidden');
+  $('update-overlay').classList.remove('hidden');
+  bridge.send('checkUpdate', {});
+}
+
+function closeUpdate() { $('update-overlay').classList.add('hidden'); }
+
+bridge.on('updateInfo', ({ current, latest, notes, available, error }) => {
+  if (error) { $('upd-msg').textContent = error; return; }
+  if (!available) {
+    $('upd-msg').textContent = `Bạn đang dùng bản mới nhất (${current}).`;
+    return;
+  }
+  $('upd-msg').innerHTML = `Có bản mới <b>${escHtml(latest)}</b> (đang dùng ${escHtml(current)}).<br>App sẽ tự đóng, cài bản mới rồi mở lại. Dữ liệu trên máy được giữ nguyên.`;
+  const text = (notes || '').replace(/sha-?256[:\s=]+[0-9a-f]{64}/ig, '').trim();
+  if (text) { $('upd-notes').textContent = text; $('upd-notes').classList.remove('hidden'); }
+  $('upd-install').classList.remove('hidden');
+});
+
+function installUpdate() {
+  $('upd-install').classList.add('hidden');
+  $('upd-close').classList.add('hidden');
+  $('upd-bar').classList.remove('hidden');
+  $('upd-bar-fill').style.width = '0%';
+  $('upd-msg').textContent = 'Đang tải bản cập nhật…';
+  bridge.send('installUpdate', {});
+}
+
+bridge.on('updateProgress', ({ pct, installing, error }) => {
+  if (error) {
+    $('upd-msg').textContent = error;
+    $('upd-bar').classList.add('hidden');
+    $('upd-install').classList.remove('hidden');
+    $('upd-close').classList.remove('hidden');
+    return;
+  }
+  if (pct != null) $('upd-bar-fill').style.width = pct + '%';
+  $('upd-msg').textContent = installing ? 'Đang cài bản mới, app sẽ tự mở lại…' : `Đang tải bản cập nhật… ${pct}%`;
+});
 
 /* ── Sync confirm ── */
 function showSyncConfirm(sourceName) {
@@ -1395,6 +1441,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Load dữ liệu local ngay khi mở app
   showWelcome();
+  bridge.send('appInfo', {});
 
   $('btn-login')?.addEventListener('click', doLogin);
   $('inp-captcha')?.addEventListener('keydown', e => { if (e.key === 'Enter') doLogin(); });

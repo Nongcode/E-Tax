@@ -47,14 +47,14 @@ namespace E_Tax
         /// </summary>
         /// <param name="state">Con trỏ trang tiếp theo, lấy từ trường "state" của phản hồi trước. Cổng bỏ qua "page" và
         /// trả lại trang đầu nếu thiếu con trỏ này.</param>
-        public static string BuildSearchQuery(DateTime from, DateTime to, InvoiceType type, int page, int size, string? state = null)
+        /// <param name="ttxly">Trạng thái xử lý (kết quả kiểm tra) cho HĐ mua vào: 5 đã cấp mã, 6 không mã, 8 máy tính tiền. Mua vào mặc định 5.</param>
+        public static string BuildSearchQuery(DateTime from, DateTime to, InvoiceType type, int page, int size, string? state = null, string? ttxly = null)
         {
             string search = $"tdlap=ge={from:dd/MM/yyyyTHH:mm:ss};tdlap=le={to:dd/MM/yyyyTHH:mm:ss}";
 
-            // Hóa đơn mua vào: chỉ lấy trạng thái xử lý 5
             if (type == InvoiceType.Bought)
             {
-                search += ";ttxly==5";
+                search += $";ttxly=={ttxly ?? "5"}";
             }
 
             string cursor = string.IsNullOrEmpty(state) ? "" : $"&state={Uri.EscapeDataString(state)}";
@@ -86,9 +86,12 @@ namespace E_Tax
             return count;
         }
 
-        public static string BuildDetailUrl(string nbmst, string khhdon, int shdon, int khmshdon, int? page = null, int? size = null)
+        /// <summary>HĐ khởi tạo từ máy tính tiền tra cứu qua "sco-query", còn lại "query".</summary>
+        public static string QueryPrefix(SearchResult inv) => inv.May_tinh_tien == true ? "sco-query" : "query";
+
+        public static string BuildDetailUrl(string nbmst, string khhdon, int shdon, int khmshdon, int? page = null, int? size = null, bool mtt = false)
         {
-            string url = $"query/invoices/detail?" +
+            string url = $"{(mtt ? "sco-query" : "query")}/invoices/detail?" +
                          $"nbmst={Uri.EscapeDataString(nbmst)}&" +
                          $"khhdon={Uri.EscapeDataString(khhdon)}&" +
                          $"shdon={shdon}&" +

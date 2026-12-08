@@ -1,4 +1,4 @@
-using E_Tax;
+﻿using E_Tax;
 
 namespace E_Tax.Tests
 {
@@ -134,6 +134,15 @@ namespace E_Tax.Tests
             var items = await c.GetSoldInvoicesAsync(new DateTime(2026, 7, 1), new DateTime(2026, 9, 30, 23, 59, 59));
             Assert.Equal(3, srv.Calls.Count(p => p.EndsWith("/invoice/search")));
             Assert.Equal(3, items.Count);
+        }
+
+        // Tìm tháng 11 từng ra HĐ ngày 01/12: phải gửi mốc giờ VN đổi sang UTC như trang SInvoice
+        [Fact]
+        public void ToPortalUtc_ConvertsVietnamTimeToUtc()
+        {
+            Assert.Equal("2026-10-31T17:00:00.000Z", VinInvoiceClient.ToPortalUtc(new DateTime(2026, 11, 1)));
+            Assert.Equal("2026-11-30T16:59:59.000Z", VinInvoiceClient.ToPortalUtc(new DateTime(2026, 11, 30, 23, 59, 59)));
+            Assert.Equal("2026-11-30T16:59:59.999Z", VinInvoiceClient.ToPortalUtc(new DateTime(2026, 12, 1).AddTicks(-1)));
         }
 
         [Fact]

@@ -103,6 +103,10 @@ namespace E_Tax
         /// <summary>Mã điều chỉnh gốc của nguồn (SInvoice adjustmentType) để hiện đúng nhãn của nguồn.</summary>
         [JsonPropertyName("maDcNguon")]
         public string? Ma_dieu_chinh_nguon { get; set; }
+        /// <summary>HĐ khởi tạo từ máy tính tiền (lấy qua sco-query): xem chi tiết / tải file gốc cũng phải qua sco-query.</summary>
+        [JsonPropertyName("etaxMtt")]
+        public bool? May_tinh_tien { get; set; }
+
         /// <summary>
         /// "Bán ra" / "Mua vào" — gán sau khi tìm kiếm theo endpoint đã gọi, không có trong JSON.
         /// </summary>

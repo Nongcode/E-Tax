@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>E-Tax</title>
 <link rel="stylesheet" href="css/theme.css?v=7">
-<link rel="stylesheet" href="css/layout.css?v=25">
+<link rel="stylesheet" href="css/layout.css?v=27">
 <style>
 /* Ẩn icon eye mặc định của Chromium/Edge trong input password */
 input[type="password"]::-webkit-credentials-auto-fill-button,
@@ -27,7 +27,7 @@ input[type="password"]::-ms-clear { display: none !important; }
       <li>Lưu trên máy, mở lại không cần mạng</li>
       <li>Xuất Excel, in PDF, tải hóa đơn gốc</li>
     </ul>
-    <div class="wl-ver">E-Tax</div>
+    <div class="wl-ver"><span id="app-ver">E-Tax</span> · <button class="wl-update" onclick="checkUpdate()">Kiểm tra cập nhật</button></div>
   </section>
   <section class="wl-pick">
     <h3>Chọn hồ sơ</h3>
@@ -125,6 +125,9 @@ input[type="password"]::-ms-clear { display: none !important; }
         </button>
         <button class="h-menu-item hidden" id="hmi-logout" onclick="logoutGdt()">
           Đăng xuất cổng thuế
+        </button>
+        <button class="h-menu-item" onclick="toggleHMenu(); checkUpdate()">
+          Kiểm tra cập nhật
         </button>
         <button class="h-menu-item h-menu-danger" onclick="clearLocalData()">
           Xóa dữ liệu cục bộ
@@ -456,10 +459,21 @@ input[type="password"]::-ms-clear { display: none !important; }
 
 </div><!-- /app -->
 
+<div id="update-overlay" class="app-overlay hidden">
+  <div class="login-box upd-box">
+    <div class="login-logo" style="font-size:15px;margin-bottom:6px">Cập nhật E-Tax</div>
+    <div class="upd-msg" id="upd-msg">Đang kiểm tra bản mới…</div>
+    <div class="upd-notes hidden" id="upd-notes"></div>
+    <div class="upd-bar hidden" id="upd-bar"><div id="upd-bar-fill"></div></div>
+    <button class="login-btn hidden" id="upd-install" onclick="installUpdate()">Cập nhật ngay</button>
+    <button class="upd-close" id="upd-close" onclick="closeUpdate()">Đóng</button>
+  </div>
+</div>
+
 <div id="toast-container"></div>
 
 <script src="js/icons.js?v=5"></script>
 <script src="js/bridge.js?v=9"></script>
-<script src="js/app.js?v=35"></script>
+<script src="js/app.js?v=37"></script>
 </body>
 </html>

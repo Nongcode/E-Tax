@@ -211,10 +211,19 @@ namespace E_Tax
         }
 
         /// <summary>
-        /// Lấy hóa đơn bán ra theo khoảng ngày (UTC). Tự phân trang cho đến hết.
+        /// Mốc giờ Việt Nam (UTC+7, không đổi giờ mùa hè) → chuỗi UTC gửi SInvoice, giống trang web SInvoice:
+        /// 01/11 00:00 giờ VN → "2026-10-31T17:00:00.000Z". Gửi thẳng giờ VN kèm "Z" thì SInvoice hiểu lệch 7 giờ
+        /// và lấy cả hóa đơn ngày đầu tháng sau (đã gặp: tìm tháng 11 ra 3 HĐ ngày 01/12).
+        /// </summary>
+        internal static string ToPortalUtc(DateTime vietnamTime) =>
+            DateTime.SpecifyKind(vietnamTime, DateTimeKind.Unspecified).AddHours(-7)
+                .ToString("yyyy-MM-dd'T'HH:mm:ss.fff'Z'", System.Globalization.CultureInfo.InvariantCulture);
+
+        /// <summary>
+        /// Lấy hóa đơn bán ra theo khoảng ngày giờ Việt Nam (vd 01/11 00:00 → 30/11 23:59:59). Tự phân trang cho đến hết.
         /// </summary>
         public async Task<List<VinInvoiceItem>> GetSoldInvoicesAsync(
-            DateTime fromUtc, DateTime toUtc,
+            DateTime fromVn, DateTime toVn,
             int pageSize = 50,
             Action<int, int>? onProgress = null,
             CancellationToken ct = default)
@@ -223,10 +232,10 @@ namespace E_Tax
 
             var all = new List<VinInvoiceItem>();
             int doneBefore = 0;
-            foreach (var (partFrom, partTo) in SplitByMonth(fromUtc, toUtc))
+            foreach (var (partFrom, partTo) in SplitByMonth(fromVn, toVn))
             {
-                string from = partFrom.ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
-                string to = partTo.ToString("yyyy-MM-ddTHH:mm:ss.fffZ");
+                string from = ToPortalUtc(partFrom);
+                string to = ToPortalUtc(partTo);
                 int page = 0;
                 int totalPages = 1;
                 int partTotal = 0;

@@ -248,7 +248,7 @@ namespace E_Tax
         private async Task<string?> FetchPageAsync(SearchResult invoice, int page, CancellationToken ct)
         {
             string url = GdtApi.BuildDetailUrl(invoice.Ma_so_thue, invoice.Ky_hieu_hoa_don,
-                invoice.So_hoa_don!.Value, invoice.Ky_hieu_ma_so!.Value, page, ProductPageSize);
+                invoice.So_hoa_don!.Value, invoice.Ky_hieu_ma_so!.Value, page, ProductPageSize, invoice.May_tinh_tien == true);
             string label = $"HĐ {invoice.Ky_hieu_hoa_don}-{invoice.So_hoa_don} (trang {page + 1})";
 
             for (int attempt = 0; ; attempt++)

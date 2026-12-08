@@ -78,7 +78,9 @@ Name: "{userprograms}\E-Tax"; Filename: "{app}\E-Tax.exe"
 Name: "{userdesktop}\E-Tax"; Filename: "{app}\E-Tax.exe"
 
 [Run]
-Filename: "{app}\E-Tax.exe"; Description: "Mở E-Tax"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\E-Tax.exe"; Description: "Mở E-Tax"; Flags: nowait postinstall skipifsilent runasoriginaluser
+; Cập nhật từ trong app (bộ cài chạy im lặng với /RELAUNCH=1): cài xong tự mở lại E-Tax
+Filename: "{app}\E-Tax.exe"; Flags: nowait runasoriginaluser; Check: IsRelaunch
 
 ; Không có mục [UninstallDelete] cho %AppData%\E-Tax hay %LocalAppData%\E-Tax: dữ liệu người dùng được giữ lại.
 
@@ -109,6 +111,11 @@ begin
   if (V = '') or (V = '0.0.0.0') then
     V := WebView2Version(HKCU, 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}');
   Result := (V <> '') and (V <> '0.0.0.0');
+end;
+
+function IsRelaunch: Boolean;
+begin
+  Result := WizardSilent and (ExpandConstant('{param:RELAUNCH|0}') = '1');
 end;
 
 procedure InitializeWizard;
