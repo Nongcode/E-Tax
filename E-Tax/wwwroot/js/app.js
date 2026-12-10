@@ -697,12 +697,21 @@ bridge.on('vinLoggedOut', () => {
   if (state.mode === 'viettel') state.loggedIn = false;
 });
 
-bridge.on('easyCaptchaLoaded', ({ ok, img, error }) => {
+bridge.on('easyCaptchaLoaded', ({ ok, img, error, guess }) => {
   const inp = $('inp-captcha');
   if (inp) inp.placeholder = 'Nhập mã xác thực';
   if (ok && img) {
     $('captcha-img').innerHTML = `<img src="${img}" alt="captcha" style="height:34px;display:block;object-fit:contain">`;
+    // App tự đọc mã trên máy (giống cổng thuế); người dùng vẫn sửa được nếu sai
+    if (guess && inp) {
+      inp.value = guess;
+      inp.classList.add('auto-filled');
+      if ($('inp-user').value.trim() && $('inp-pass').value && document.activeElement === inp) $('btn-login')?.focus();
+    } else {
+      inp?.classList.remove('auto-filled');
+    }
   } else {
+    inp?.classList.remove('auto-filled');
     $('captcha-img').innerHTML = `<span style="font-size:11px;color:#b45309;padding:0 6px">Lỗi tải mã</span>`;
     if (error) $('login-err').textContent = error;
   }
@@ -720,6 +729,8 @@ bridge.on('easyLoginResult', ({ ok, error, companyName, taxCode }) => {
     showSyncConfirm('EasyInvoice');
   } else {
     $('login-err').textContent = error || 'Đăng nhập EasyInvoice thất bại';
+    // Mã cũ đã dùng rồi: xóa đi, ảnh mới sẽ được đọc và điền lại
+    $('inp-captcha').value = '';
     refreshCaptcha();
   }
 });
@@ -960,7 +971,7 @@ function doLogin() {
   pendingCreds = { key: credsKey(), username, password, url: portalUrl };
   const captcha  = $('inp-captcha').value.trim();
   if (!username || !password) { $('login-err').textContent = 'Vui lòng nhập đầy đủ'; return; }
-  if (state.mode === 'easyinvoice' && !portalUrl) { $('login-err').textContent = 'Vui lòng nhập địa chỉ cổng EasyInvoice'; return; }
+  if (state.mode === 'easyinvoice' && !portalUrl) { $('login-err').textContent = 'Vui lòng nhập mã số thuế'; return; }
   if (state.mode === 'easyinvoice' && !captcha) { $('login-err').textContent = 'Vui lòng nhập mã xác thực'; return; }
 
   // Hồ sơ đã gắn MST khác → hỏi trước khi chuyển (dữ liệu cũ vẫn trên máy)
@@ -986,6 +997,12 @@ function doLogin() {
 
 const CAPTCHA_LOADING = '<div class="captcha-loading"><span class="captcha-spin"></span>Đang tải mã…</div>';
 
+/** "https://0109825288.easyinvoice.com.vn" → "0109825288"; địa chỉ khác giữ nguyên. */
+function easyMstOf(url) {
+  const m = /^(?:https?:\/\/)?(\d{10}(?:-\d{3})?)\.easyinvoice\.com\.vn\/?$/i.exec((url || '').trim());
+  return m ? m[1] : (url || '').trim();
+}
+
 function refreshCaptcha() {
   // Mã cũ không dùng được với ảnh mới → xóa, chờ mã mới tự điền
   const inp = $('inp-captcha');
@@ -993,7 +1010,7 @@ function refreshCaptcha() {
   if (state.mode === 'easyinvoice') {
     const url = $('inp-portal-url')?.value.trim() || '';
     if (!url) {
-      $('captcha-img').innerHTML = '<span style="font-size:11px;color:var(--text-muted);padding:0 6px">Nhập URL cổng</span>';
+      $('captcha-img').innerHTML = '<span style="font-size:11px;color:var(--text-muted);padding:0 6px">Nhập MST</span>';
       return;
     }
     $('captcha-img').innerHTML = CAPTCHA_LOADING;
@@ -1145,10 +1162,10 @@ function openLogin() {
 
   const saved = sessionCreds[credsKey()];
   if (iseasy && $('inp-portal-url')) {
-    const fallbackUrl = state.profile?.easyPortalUrl
-      || saved?.url
-      || (state.profile?.gdtTaxCode ? `https://${state.profile.gdtTaxCode}.easyinvoice.com.vn` : '');
-    $('inp-portal-url').value = fallbackUrl;
+    // Chỉ hiện MST; app (C#) tự ghép https://<MST>.easyinvoice.com.vn. Cổng địa chỉ khác thì hiện nguyên địa chỉ
+    const fallback = easyMstOf(state.profile?.easyPortalUrl || saved?.url || '')
+      || state.profile?.gdtTaxCode || '';
+    $('inp-portal-url').value = fallback;
   }
 
   const captchaRow = document.getElementById('captcha-row');

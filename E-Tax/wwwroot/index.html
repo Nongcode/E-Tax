@@ -416,8 +416,8 @@ input[type="password"]::-ms-clear { display: none !important; }
       <div class="login-logo"><span id="login-logo-text">GDT</span></div>
       <div class="login-subtitle" id="login-subtitle">Đăng nhập để đồng bộ hóa đơn từ cổng GDT</div>
       <div class="login-field" id="portal-url-row" style="display:none">
-        <label>Địa chỉ cổng EasyInvoice</label>
-        <input id="inp-portal-url" type="text" placeholder="https://0109825288.easyinvoice.com.vn" autocomplete="url" onchange="if(state.mode==='easyinvoice') refreshCaptcha()">
+        <label>Mã số thuế</label>
+        <input id="inp-portal-url" type="text" placeholder="Nhập mã số thuế" autocomplete="off" title="App tự ghép thành địa chỉ cổng https://<MST>.easyinvoice.com.vn. Cổng có địa chỉ khác thì dán nguyên địa chỉ vào đây." onchange="if(state.mode==='easyinvoice') refreshCaptcha()">
       </div>
       <div class="login-field">
         <label id="lbl-user">Tên đăng nhập (MST)</label>
@@ -502,6 +502,6 @@ input[type="password"]::-ms-clear { display: none !important; }
 
 <script src="js/icons.js?v=5"></script>
 <script src="js/bridge.js?v=9"></script>
-<script src="js/app.js?v=37"></script>
+<script src="js/app.js?v=39"></script>
 </body>
 </html>

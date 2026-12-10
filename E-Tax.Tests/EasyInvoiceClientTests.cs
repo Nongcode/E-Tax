@@ -8,6 +8,8 @@ namespace E_Tax.Tests
         [InlineData("0109825288.easyinvoice.com.vn", "https://0109825288.easyinvoice.com.vn")]
         [InlineData("https://0109825288.easyinvoice.com.vn/Account/LogOn?ReturnUrl=%2f", "https://0109825288.easyinvoice.com.vn")]
         [InlineData("https://0109825288.softdreams.vn/", "https://0109825288.softdreams.vn")]
+        [InlineData("0109825288", "https://0109825288.easyinvoice.com.vn")]
+        [InlineData(" 0109825288-001 ", "https://0109825288-001.easyinvoice.com.vn")]
         public void NormalizeBaseUrl_StripsPathAndEnsuresScheme(string raw, string expected) =>
             Assert.Equal(expected, EasyInvoiceClient.NormalizeBaseUrl(raw));
 

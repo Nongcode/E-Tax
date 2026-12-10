@@ -57,11 +57,15 @@ namespace E_Tax
             _http.DefaultRequestHeaders.UserAgent.ParseAdd("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36");
         }
 
-        /// <summary>Chuẩn hóa URL cổng EasyInvoice về dạng https://{host} (không có path/slash cuối).</summary>
+        /// <summary>
+        /// Chuẩn hóa về dạng https://{host} (không có path/slash cuối).
+        /// Chỉ nhập mã số thuế (10 số, hoặc 10 số-3 số với chi nhánh) thì ghép thành https://{MST}.easyinvoice.com.vn.
+        /// </summary>
         public static string NormalizeBaseUrl(string? raw)
         {
             string s = (raw ?? "").Trim();
-            if (string.IsNullOrEmpty(s)) throw new ArgumentException("Chưa nhập địa chỉ cổng EasyInvoice.", nameof(raw));
+            if (string.IsNullOrEmpty(s)) throw new ArgumentException("Chưa nhập mã số thuế EasyInvoice.", nameof(raw));
+            if (Regex.IsMatch(s, @"^\d{10}(-\d{3})?$")) return $"https://{s}.easyinvoice.com.vn";
             if (!s.StartsWith("http://", StringComparison.OrdinalIgnoreCase) && !s.StartsWith("https://", StringComparison.OrdinalIgnoreCase))
                 s = "https://" + s;
             if (!Uri.TryCreate(s, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttps && uri.Scheme != Uri.UriSchemeHttp))

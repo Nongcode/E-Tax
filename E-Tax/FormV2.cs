@@ -1026,17 +1026,27 @@ public sealed class FormV2 : Form
     private async Task HandleEasyCaptchaAsync(JsonNode? p)
     {
         string url = p?["url"]?.GetValue<string>() ?? "";
+        EasyInvoiceClient? client = null;
         try
         {
             _easy?.Dispose();
-            _easy = new EasyInvoiceClient(url) { Log = m => Log("[EasyInvoice] " + m) };
-            string img = await _easy.LoadCaptchaAsync();
-            await SendJs("easyCaptchaLoaded", new { ok = true, img, url = _easy.BaseUrl });
+            _easy = client = new EasyInvoiceClient(url) { Log = m => Log("[EasyInvoice] " + m) };
+            string img = await client.LoadCaptchaAsync();
+            if (!ReferenceEquals(_easy, client)) return; // đã có lần tải mới hơn
+            // Đọc mã ngay trên máy như captcha cổng thuế; người dùng vẫn sửa được nếu sai
+            string? guess = EasyCaptchaSolver.SolveDataUrl(img);
+            await SendJs("easyCaptchaLoaded", new { ok = true, img, url = client.BaseUrl, guess });
         }
         catch (Exception ex)
         {
+            // Lần tải bị thay bằng lần mới (vd sửa địa chỉ cổng khi ảnh cũ đang tải) → bỏ qua, không báo lỗi đè lên ảnh mới
+            if (client != null && !ReferenceEquals(_easy, client)) return;
+            Log($"[EasyInvoice] Tải mã xác thực lỗi: {ex.GetType().Name}: {ex.Message}");
             _easy?.Dispose(); _easy = null;
-            await SendJs("easyCaptchaLoaded", new { ok = false, error = "Không tải được mã xác thực: " + ex.Message });
+            string why = ex is TaskCanceledException or OperationCanceledException
+                ? "cổng EasyInvoice không phản hồi, bấm làm mới để thử lại"
+                : ex.Message;
+            await SendJs("easyCaptchaLoaded", new { ok = false, error = "Không tải được mã xác thực: " + why });
         }
     }
 
