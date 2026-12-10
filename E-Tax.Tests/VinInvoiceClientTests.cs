@@ -1,4 +1,4 @@
-﻿using E_Tax;
+using E_Tax;
 
 namespace E_Tax.Tests
 {
@@ -31,6 +31,22 @@ namespace E_Tax.Tests
             Assert.Equal(label, VinInvoiceClient.AdjustmentLabel(code));
             Assert.Equal(status, r.Trang_thai_hoa_don);
             Assert.Equal(code ?? "1", r.Ma_dieu_chinh_nguon);
+        }
+
+        // Hóa đơn gốc bị điều chỉnh/thay thế trên SInvoice vẫn trả adjustmentType="1", phân biệt bằng adjustedStatus (1/2/3)
+        [Theory]
+        [InlineData("1", 1, "adj:1", "Bị điều chỉnh thông tin", 5)]
+        [InlineData("1", 2, "adj:2", "Bị điều chỉnh tiền", 5)]
+        [InlineData("1", 3, "adj:3", "Bị thay thế", 4)]
+        [InlineData("1", 0, "1", "Đã phát hành", 1)]
+        public void AdjustedStatus_OverridesAdjustmentTypeForOriginalInvoice(
+            string adjType, int adjustedStatus, string expectedCode, string expectedLabel, int expectedStatus)
+        {
+            var item = Item(adjType) with { AdjustedStatus = adjustedStatus };
+            var r = VinInvoiceClient.ToSearchResult(item);
+            Assert.Equal(expectedCode, r.Ma_dieu_chinh_nguon);
+            Assert.Equal(expectedLabel, VinInvoiceClient.AdjustmentLabel(r.Ma_dieu_chinh_nguon));
+            Assert.Equal(expectedStatus, r.Trang_thai_hoa_don);
         }
 
         [Fact]

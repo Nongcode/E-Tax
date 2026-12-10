@@ -1,4 +1,4 @@
-﻿using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.Core;
 using Microsoft.Web.WebView2.WinForms;
 using System.Diagnostics;
 using System.IO.Compression;
@@ -22,6 +22,7 @@ public sealed class FormV2 : Form
     private string _jwtToken = "";
     private readonly string _wwwroot;
     private VinInvoiceClient? _vin;
+    private EasyInvoiceClient? _easy;
     private Dictionary<string, SearchResult> _shown = new();
     private CoreWebView2Environment? _env;
     private string _mode = "gdt";
@@ -77,6 +78,10 @@ public sealed class FormV2 : Form
         _webView.CoreWebView2.Settings.IsStatusBarEnabled = false;
         _webView.CoreWebView2.WebMessageReceived += OnWebMessage;
         long ts = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        _webView.CoreWebView2.NavigationCompleted += (_, args) =>
+        {
+            if (args.IsSuccess) _ = CheckUpdateOnStartupAsync();
+        };
         _webView.CoreWebView2.Navigate($"https://etax.local/index.html?_={ts}");
     }
 
@@ -99,12 +104,16 @@ public sealed class FormV2 : Form
             "search"          => HandleSearchAsync(payload),
             "vinLogin"        => HandleVinLoginAsync(payload),
             "vinSearch"       => HandleVinSearchAsync(payload),
+            "easyCaptcha"     => HandleEasyCaptchaAsync(payload),
+            "easyLogin"       => HandleEasyLoginAsync(payload),
+            "easySearch"      => HandleEasySearchAsync(payload),
             "clearLocal"      => HandleClearLocalAsync(payload),
             "viewInvoice"     => HandleViewInvoiceAsync(payload),
             "downloadInvoice" => HandleDownloadInvoiceAsync(payload),
             "printInvoice"    => HandlePrintInvoiceAsync(payload),
-            "exportExcel"     => HandleExportExcelAsync(payload),
-            "exportAll"       => HandleExportAllAsync(payload),
+            "exportExcel"      => HandleExportExcelAsync(payload),
+            "exportAccounting" => HandleExportAccountingAsync(payload),
+            "exportAll"        => HandleExportAllAsync(payload),
             "getStatus"       => HandleGetStatusAsync(payload),
             "listProfiles"    => HandleListProfilesAsync(),
             "createProfile"   => HandleCreateProfileAsync(payload),
@@ -433,10 +442,13 @@ public sealed class FormV2 : Form
     private Profile? CurrentProfile => _profileId == null ? null : _profiles.Get(_profileId);
 
     /// <summary>Thư mục kho của nguồn đang xem trong hồ sơ hiện tại; rỗng nếu hồ sơ chưa gắn tài khoản.</summary>
-    /// <summary>VinInvoice lưu kho riêng (store\vin) để không lẫn với kho cổng thuế cùng MST.</summary>
-    private static LocalInvoiceStore StoreOf(string mode) => new(mode == ProfileStore.SourceViettel
-        ? Path.Combine(LocalInvoiceStore.DefaultRoot, "vin")
-        : LocalInvoiceStore.DefaultRoot);
+    /// <summary>VinInvoice lưu kho riêng (store\vin), EasyInvoice lưu kho riêng (store\easy) để không lẫn với cổng thuế cùng MST.</summary>
+    private static LocalInvoiceStore StoreOf(string mode) => new(mode switch
+    {
+        ProfileStore.SourceViettel => Path.Combine(LocalInvoiceStore.DefaultRoot, "vin"),
+        ProfileStore.SourceEasy    => Path.Combine(LocalInvoiceStore.DefaultRoot, "easy"),
+        _                          => LocalInvoiceStore.DefaultRoot,
+    });
 
     private string StoreKey(string mode)
     {
@@ -445,6 +457,11 @@ public sealed class FormV2 : Form
         {
             string? vin = _vin?.IsLoggedIn == true ? _vin.TenantTaxCode : p?.VinTaxCode;
             return vin ?? "";
+        }
+        if (mode == ProfileStore.SourceEasy)
+        {
+            string? easy = _easy?.IsLoggedIn == true ? _easy.TenantTaxCode : p?.EasyTaxCode;
+            return easy ?? "";
         }
         return p?.GdtTaxCode ?? "";
     }
@@ -461,6 +478,8 @@ public sealed class FormV2 : Form
         source = p.Source,
         gdtTaxCode = p.GdtTaxCode,
         vinTaxCode = p.VinTaxCode,
+        easyTaxCode = p.EasyTaxCode,
+        easyPortalUrl = p.EasyPortalUrl,
         lastSync = p.LastSyncUtc?.ToLocalTime().ToString("HH:mm dd/MM/yyyy"),
     };
 
@@ -578,6 +597,8 @@ public sealed class FormV2 : Form
         _gdtUser = "";
         _vin?.Dispose();
         _vin = null;
+        _easy?.Dispose();
+        _easy = null;
         _http?.Dispose();
         _http = null;
         _cookies = new CookieContainer();
@@ -1000,6 +1021,150 @@ public sealed class FormV2 : Form
             await FinishSyncAsync(sync, ex.Message);
         }
     }
+
+    // ── EasyInvoice (SoftDreams) ───────────────────────────────────────────
+    private async Task HandleEasyCaptchaAsync(JsonNode? p)
+    {
+        string url = p?["url"]?.GetValue<string>() ?? "";
+        try
+        {
+            _easy?.Dispose();
+            _easy = new EasyInvoiceClient(url) { Log = m => Log("[EasyInvoice] " + m) };
+            string img = await _easy.LoadCaptchaAsync();
+            await SendJs("easyCaptchaLoaded", new { ok = true, img, url = _easy.BaseUrl });
+        }
+        catch (Exception ex)
+        {
+            _easy?.Dispose(); _easy = null;
+            await SendJs("easyCaptchaLoaded", new { ok = false, error = "Không tải được mã xác thực: " + ex.Message });
+        }
+    }
+
+    private async Task HandleEasyLoginAsync(JsonNode? p)
+    {
+        string url      = p?["url"]?.GetValue<string>()      ?? "";
+        string username = p?["username"]?.GetValue<string>() ?? "";
+        string password = p?["password"]?.GetValue<string>() ?? "";
+        string captcha  = p?["captcha"]?.GetValue<string>()  ?? "";
+        try
+        {
+            if (_easy == null || !string.Equals(_easy.BaseUrl, EasyInvoiceClient.NormalizeBaseUrl(url), StringComparison.OrdinalIgnoreCase))
+            {
+                _easy?.Dispose();
+                _easy = new EasyInvoiceClient(url) { Log = m => Log("[EasyInvoice] " + m) };
+            }
+            bool ok = await _easy.LoginAsync(username, password, captcha);
+            if (ok)
+            {
+                if (_profileId != null)
+                {
+                    _profiles.SetEasyPortalUrl(_profileId, _easy.BaseUrl);
+                    if (CurrentProfile is { } prof) await SendJs("profileUpdated", new { profile = ProfileDto(prof) });
+                }
+                await SendJs("easyLoginResult", new
+                {
+                    ok = true,
+                    companyName = _easy.CompanyName ?? "",
+                    taxCode     = _easy.TenantTaxCode ?? "",
+                    url         = _easy.BaseUrl,
+                });
+            }
+            else
+            {
+                await SendJs("easyLoginResult", new { ok = false, error = "Sai tài khoản, mật khẩu hoặc mã xác thực" });
+            }
+        }
+        catch (Exception ex)
+        {
+            await SendJs("easyLoginResult", new { ok = false, error = ex.Message });
+        }
+    }
+
+    private async Task HandleEasySearchAsync(JsonNode? p)
+    {
+        var sync = new SyncReport { Source = "EasyInvoice" };
+        sync.Bought.Skipped = true;
+        if (_easy == null || !_easy.IsLoggedIn)
+        {
+            await FinishSyncAsync(sync, "Chưa đăng nhập EasyInvoice.");
+            return;
+        }
+        string fromStr = p?["from"]?.GetValue<string>() ?? "";
+        string toStr   = p?["to"]?.GetValue<string>()   ?? "";
+        DateTime from = TryParseDate(fromStr, DateTime.Today.AddMonths(-1));
+        DateTime to   = TryParseDate(toStr,   DateTime.Today);
+        sync.Range = $"{from:dd/MM/yyyy} – {to:dd/MM/yyyy}";
+        try
+        {
+            sync.Phase = "sold";
+            await SendSyncProgressAsync(sync);
+            var items = await _easy.GetSoldInvoicesAsync(from, to);
+            var results = items.Select(EasyInvoiceClient.ToSearchResult).ToList();
+            sync.Sold.Got = results.Count;
+            sync.Sold.Done = true;
+            await BindAccountAsync(ProfileStore.SourceEasy, _easy.TenantTaxCode);
+
+            if (results.Count > 0 && LocalInvoiceStore.IsValidTaxCode(_easy.TenantTaxCode))
+            {
+                var store = StoreOf(ProfileStore.SourceEasy);
+                store.Upsert(_easy.TenantTaxCode!, results);
+
+                sync.Phase = "files";
+                await SyncOriginalFilesAsync(_easy.TenantTaxCode!, results, sync, ProfileStore.SourceEasy);
+                // Lưu lại sau khi bổ sung MST người mua / thuế GTGT từ XML gốc
+                store.Upsert(_easy.TenantTaxCode!, results);
+            }
+            else sync.Files.Skipped = true;
+
+            Remember(results);
+            await SendJs("searchResult", new { invoices = results, total = results.Count, sync = true });
+            await FinishSyncAsync(sync, null);
+        }
+        catch (Exception ex)
+        {
+            Log($"Đồng bộ EasyInvoice lỗi: {ex.GetType().Name}: {ex.Message}");
+            await FinishSyncAsync(sync, ex.Message);
+        }
+    }
+
+    private async Task<string?> DownloadEasyOriginalAsync(LocalInvoiceStore store, string own, SearchResult inv)
+    {
+        if (_easy == null || !_easy.IsLoggedIn) return SessionExpired;
+        if (string.IsNullOrEmpty(inv.Id) || !inv.Id.StartsWith("EASY-") || !long.TryParse(inv.Id[5..], out long invId))
+            return "không có mã hóa đơn EasyInvoice";
+        string pattern = inv.Mau_hoa_don ?? $"{inv.Ky_hieu_ma_so}{inv.Ky_hieu_hoa_don}";
+
+        string tmpDir = Path.Combine(Path.GetTempPath(), "etax-easy-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(tmpDir);
+        try
+        {
+            int saved = 0;
+            byte[]? xml = await _easy.DownloadXmlAsync(invId, pattern);
+            if (xml != null)
+            {
+                EasyInvoiceClient.EnrichFromXml(inv, xml);
+                string xmlPath = Path.Combine(tmpDir, $"{InvoiceName(inv)}.xml");
+                await File.WriteAllBytesAsync(xmlPath, xml);
+                store.AttachFile(own, inv, xmlPath);
+                saved++;
+            }
+
+            byte[]? pdf = await _easy.DownloadPdfAsync(invId, pattern);
+            if (pdf != null)
+            {
+                string pdfPath = Path.Combine(tmpDir, $"{InvoiceName(inv)}.pdf");
+                await File.WriteAllBytesAsync(pdfPath, pdf);
+                store.AttachFile(own, inv, pdfPath);
+                saved++;
+            }
+
+            return saved > 0 ? null : "không tải được XML/PDF từ EasyInvoice";
+        }
+        finally
+        {
+            try { Directory.Delete(tmpDir, true); } catch { }
+        }
+    }
     private async Task HandleClearLocalAsync(JsonNode? p)
     {
         string mode = p?["mode"]?.GetValue<string>() ?? "gdt";
@@ -1031,10 +1196,28 @@ public sealed class FormV2 : Form
 
     private Task Notify(string msg, string type = "info") => SendJs("notify", new { msg, type });
 
-    // ── Cập nhật app (chỉ khi người dùng bấm) ──────────────────────────────
+    // ── Cập nhật app (tự kiểm tra lúc mở app + khi người dùng bấm) ────────
     private AppRelease? _release;
     private bool _updating;
     private static readonly HttpClient UpdateHttp = new() { Timeout = TimeSpan.FromMinutes(10) };
+
+    private async Task CheckUpdateOnStartupAsync()
+    {
+        try
+        {
+            var rel = await AppUpdater.GetLatestAsync(UpdateHttp, CancellationToken.None);
+            if (rel == null || rel.Version <= AppUpdater.CurrentVersion || IsDisposed) return;
+            _release = rel;
+            string current = AppUpdater.CurrentVersion.ToString(3);
+            string latest = rel.Version.ToString(3);
+            Log($"Phát hiện bản mới {latest} (đang dùng {current}).");
+            await SendJs("updateAvailable", new { current, latest, notes = rel.Notes ?? "" });
+        }
+        catch (Exception)
+        {
+            // Kiểm tra nền lúc mở app: bỏ qua lỗi mạng để không làm phiền người dùng
+        }
+    }
 
     private async Task HandleCheckUpdateAsync()
     {
@@ -1187,7 +1370,8 @@ public sealed class FormV2 : Form
     private async Task SyncOriginalFilesAsync(string own, IReadOnlyList<SearchResult> invoices, SyncReport sync,
         string source = ProfileStore.SourceGdt)
     {
-        bool vin = source == ProfileStore.SourceViettel;
+        bool vin  = source == ProfileStore.SourceViettel;
+        bool easy = source == ProfileStore.SourceEasy;
         var store = StoreOf(source);
         var missing = invoices.Where(i => i.HasLookupKeys() && !HasOriginal(store.FilesFor(own, i))).ToList();
         int failed = 0;
@@ -1198,11 +1382,14 @@ public sealed class FormV2 : Form
             if (i > 0) await SendSyncProgressAsync(sync);
             string? err = vin
                 ? await DownloadVinOriginalAsync(store, own, missing[i])
-                : await DownloadOriginalAsync(store, own, missing[i]);
+                : easy
+                    ? await DownloadEasyOriginalAsync(store, own, missing[i])
+                    : await DownloadOriginalAsync(store, own, missing[i]);
             if (err == SessionExpired)
             {
                 failed += missing.Count - i;
                 if (vin) sync.Warnings.Add("Phiên SInvoice đã hết, vui lòng đăng nhập lại để tải nốt file gốc.");
+                else if (easy) sync.Warnings.Add("Phiên EasyInvoice đã hết, vui lòng đăng nhập lại để tải nốt file gốc.");
                 else await ExpireSessionAsync();
                 break;
             }
@@ -1328,6 +1515,115 @@ public sealed class FormV2 : Form
         await Notify($"Đã xuất {list.Count} hóa đơn ra Excel.", "success");
         Process.Start("explorer.exe", $"/select,\"{path}\"");
     });
+
+    private Task HandleExportAccountingAsync(JsonNode? p) => RunFileAction(async () =>
+    {
+        var list = ShownInvoices(p);
+        if (list.Count == 0)
+        {
+            await Notify("Không có hóa đơn nào để xuất.", "error");
+            return;
+        }
+
+        string profileName = p?["profile"]?.GetValue<string>() ?? "MISA";
+        var items = BuildAccountingDetailItems(list);
+        string safeName = string.Concat(profileName.Select(c => Path.GetInvalidFileNameChars().Contains(c) ? '-' : c)).Replace(' ', '_');
+        using var dlg = new SaveFileDialog
+        {
+            Filter = "Excel (*.xlsx)|*.xlsx",
+            FileName = $"KeToan_{safeName}_{DateTime.Now:yyyyMMdd_HHmm}.xlsx",
+        };
+        if (dlg.ShowDialog(this) != DialogResult.OK) return;
+
+        string path = dlg.FileName;
+        if (AccountingTemplates.TryResolve(profileName, true, out var software))
+        {
+            var key = profileName.Trim().ToLowerInvariant();
+            if (key is "misa" or "fast" or "smartpro")
+                await Task.Run(() => AccountingTemplates.ExportAuto(profileName, items, path));
+            else
+                await Task.Run(() => AccountingTemplates.Export(software, items, path));
+            await Notify($"Đã xuất {items.Count} dòng theo mẫu {profileName}.", "success");
+        }
+        else
+        {
+            var profiles = AccountingProfiles.LoadAll(AccountingProfiles.DefaultDirectory);
+            var profile = profiles.FirstOrDefault(x => string.Equals(x.Name, profileName, StringComparison.OrdinalIgnoreCase))
+                          ?? profiles[0];
+            await Task.Run(() => AccountingExporter.Export(profile, items, path));
+            string msg = profile.Verified
+                ? $"Đã xuất {items.Count} dòng theo mẫu {profile.Name}."
+                : $"Đã xuất {items.Count} dòng theo mẫu {profile.Name} ({AccountingExporter.UnverifiedWarning}).";
+            await Notify(msg, "success");
+        }
+        Process.Start("explorer.exe", $"/select,\"{path}\"");
+    });
+
+    private List<InvoiceDetailItem> BuildAccountingDetailItems(IReadOnlyList<SearchResult> invoices)
+    {
+        var result = new List<InvoiceDetailItem>();
+        string own = StoreKey(_mode);
+        var detailStore = LocalInvoiceStore.IsValidTaxCode(own) ? new DetailStore(StoreOf(_mode).Root) : null;
+        int stt = 1;
+
+        foreach (var inv in invoices)
+        {
+            var invItems = new List<InvoiceDetailItem>();
+            if (detailStore != null && detailStore.TryGet(own, inv, out var pages) && pages.Count > 0)
+            {
+                try
+                {
+                    foreach (string jsonDetail in pages)
+                    {
+                        using var doc = JsonDocument.Parse(jsonDetail);
+                        var root = InvoiceJson.GetDataElement(doc.RootElement);
+                        var products = InvoiceJson.FindProductArray(root);
+                        if (!products.HasValue) continue;
+                        foreach (var product in products.Value.EnumerateArray())
+                        {
+                            if (product.ValueKind == JsonValueKind.Object)
+                                invItems.Add(DetailGridManager.CreateDetailItem(root, product, inv));
+                        }
+                    }
+                    InvoiceLineAmounts.Fill(invItems);
+                }
+                catch (JsonException)
+                {
+                    invItems.Clear();
+                }
+            }
+
+            if (invItems.Count == 0)
+            {
+                invItems.Add(new InvoiceDetailItem
+                {
+                    InvoiceKey = InvoiceSearchResults.KeyOf(inv),
+                    LoaiHoaDon = inv.Loai_hoa_don,
+                    TenNguoiMua = inv.Ten_nguoi_mua ?? "",
+                    MSTNguoiMua = inv.Ma_so_thue_nguoi_mua ?? "",
+                    TrangThaiHD = inv.Trang_thai_hoa_don,
+                    KyHieuHD = inv.Ky_hieu_hoa_don,
+                    SoHD = inv.So_hoa_don,
+                    NgayHD = InvoiceDate.ToDisplay(inv.Ngay_lap) ?? inv.Ngay_lap,
+                    TenNguoiBan = inv.Thong_tin_hoa_don,
+                    MSTNguoiBan = inv.Ma_so_thue,
+                    TenSanPham = inv.Thong_tin_hoa_don,
+                    ThanhTien = inv.Tong_tien_chua_thue,
+                    TienChietKhau = inv.Tong_tien_chiet_khau,
+                    DoanhSoChuaThue = inv.Tong_tien_chua_thue,
+                    TienThueGTGT = inv.Tong_tien_thue,
+                    TongTienThanhToan_HD = inv.Tong_tien_thanh_toan,
+                });
+            }
+
+            foreach (var item in invItems)
+            {
+                item.STT = stt++;
+                result.Add(item);
+            }
+        }
+        return result;
+    }
 
     private Task HandleExportAllAsync(JsonNode? p) => RunFileAction(async () =>
     {

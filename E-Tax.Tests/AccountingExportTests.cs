@@ -1,4 +1,4 @@
-﻿using ClosedXML.Excel;
+using ClosedXML.Excel;
 using E_Tax;
 
 namespace E_Tax.Tests
@@ -28,12 +28,23 @@ namespace E_Tax.Tests
         };
 
         [Fact]
-        public void BuiltIn_HasFiveUnverifiedProfiles()
+        public void BuiltIn_HasSixUnverifiedProfiles()
         {
             var all = AccountingProfiles.BuiltIn();
-            Assert.Equal(new[] { "MISA", "1C", "Bravo", "Fast", "Vacom" }, all.Select(p => p.Name).ToArray());
+            Assert.Equal(new[] { "MISA", "1C", "Bravo", "Fast", "Vacom", "SmartPro" }, all.Select(p => p.Name).ToArray());
             Assert.All(all, p => Assert.False(p.Verified));
             Assert.All(all, p => Assert.NotEmpty(p.Columns));
+        }
+
+        [Fact]
+        public void BuiltIn_MisaFastSmartPro_HaveDistinctColumns()
+        {
+            var all = AccountingProfiles.BuiltIn().ToDictionary(p => p.Name);
+            Assert.Contains(all["MISA"].Columns, c => c.Header == "Ngày hạch toán");
+            Assert.Contains(all["MISA"].Columns, c => c.Header == "Loại tiền" && c.Default == "VND");
+            Assert.Contains(all["Fast"].Columns, c => c.Header == "Mã giao dịch");
+            Assert.Contains(all["Fast"].Columns, c => c.Header == "Mã ngoại tệ" && c.Default == "VND");
+            Assert.Contains(all["SmartPro"].Columns, c => c.Header == "Doanh số chưa thuế");
         }
 
         [Fact]
@@ -66,7 +77,7 @@ namespace E_Tax.Tests
             WriteProfile("bad2.json", """{"name":"X2","columns":[{"header":"A","field":"InvoiceKey"}]}""");
             var all = AccountingProfiles.LoadAll(_dir);
             Assert.DoesNotContain(all, p => p.Name == "X1" || p.Name == "X2");
-            Assert.Equal(5, all.Count);
+            Assert.Equal(6, all.Count);
         }
 
         [Fact]
@@ -76,7 +87,7 @@ namespace E_Tax.Tests
             WriteProfile("b.json", """{"name":"1C","columns":[{"header":" ","field":"SoHD"}]}""");
             WriteProfile("c.json", """{"name":"Fast","columns":[{"header":"A","field":"SoHD"},{"header":"A","field":"STT"}]}""");
             var all = AccountingProfiles.LoadAll(_dir);
-            Assert.Equal(5, all.Count);
+            Assert.Equal(6, all.Count);
             Assert.All(all, p => Assert.False(p.Verified));
             Assert.True(all.Single(p => p.Name == "MISA").Columns.Count > 1);
         }
@@ -90,7 +101,7 @@ namespace E_Tax.Tests
                   {"header":"Kho","field":null,"default":"KHO1"}]}
                 """);
             var all = AccountingProfiles.LoadAll(_dir);
-            Assert.Equal(5, all.Count);
+            Assert.Equal(6, all.Count);
             var misa = all.Single(p => string.Equals(p.Name, "MISA", StringComparison.OrdinalIgnoreCase));
             Assert.True(misa.Verified);
             Assert.Equal(2, misa.Columns.Count);
@@ -102,13 +113,13 @@ namespace E_Tax.Tests
         {
             WriteProfile("broken.json", "{ not json");
             var all = AccountingProfiles.LoadAll(_dir);
-            Assert.Equal(5, all.Count);
+            Assert.Equal(6, all.Count);
         }
 
         [Fact]
         public void Load_MissingDirectory_ReturnsBuiltIns()
         {
-            Assert.Equal(5, AccountingProfiles.LoadAll(Path.Combine(_dir, "none")).Count);
+            Assert.Equal(6, AccountingProfiles.LoadAll(Path.Combine(_dir, "none")).Count);
         }
 
         [Fact]

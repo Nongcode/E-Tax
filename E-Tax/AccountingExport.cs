@@ -1,4 +1,4 @@
-﻿using System.Globalization;
+using System.Globalization;
 using System.Text.Json;
 using ClosedXML.Excel;
 
@@ -47,12 +47,13 @@ namespace E_Tax
                 [nameof(InvoiceDetailItem.TrangThaiHD)] = i => i.TrangThaiHD,
             };
 
-        private static readonly string[] BuiltInNames = { "MISA", "1C", "Bravo", "Fast", "Vacom" };
+        private static readonly string[] BuiltInNames = { "MISA", "1C", "Bravo", "Fast", "Vacom", "SmartPro" };
 
         private static IReadOnlyList<AccountingColumn> GenericColumns() => new[]
         {
             new AccountingColumn("STT", nameof(InvoiceDetailItem.STT), null),
             new AccountingColumn("Loại hóa đơn", nameof(InvoiceDetailItem.LoaiHoaDon), null),
+            new AccountingColumn("Trạng thái HĐ", nameof(InvoiceDetailItem.TrangThaiHD), null),
             new AccountingColumn("Trạng thái HĐ", nameof(InvoiceDetailItem.TrangThaiHD), null),
             new AccountingColumn("Ngày hóa đơn", nameof(InvoiceDetailItem.NgayHD), null),
             new AccountingColumn("Ký hiệu", nameof(InvoiceDetailItem.KyHieuHD), null),
@@ -73,9 +74,96 @@ namespace E_Tax
             new AccountingColumn("Tổng tiền thanh toán", nameof(InvoiceDetailItem.TongTienThanhToan_HD), null),
         };
 
-        /// <summary>5 mẫu có sẵn, cùng một bộ cột chung, Verified=false.</summary>
+        private static IReadOnlyList<AccountingColumn> MisaColumns() => new[]
+        {
+            new AccountingColumn("Ngày hạch toán", nameof(InvoiceDetailItem.NgayHD), null),
+            new AccountingColumn("Ngày chứng từ", nameof(InvoiceDetailItem.NgayHD), null),
+            new AccountingColumn("Số chứng từ", nameof(InvoiceDetailItem.SoHD), null),
+            new AccountingColumn("Ký hiệu hóa đơn", nameof(InvoiceDetailItem.KyHieuHD), null),
+            new AccountingColumn("Số hóa đơn", nameof(InvoiceDetailItem.SoHD), null),
+            new AccountingColumn("Ngày hóa đơn", nameof(InvoiceDetailItem.NgayHD), null),
+            new AccountingColumn("Loại hóa đơn", nameof(InvoiceDetailItem.LoaiHoaDon), null),
+            new AccountingColumn("Trạng thái HĐ", nameof(InvoiceDetailItem.TrangThaiHD), null),
+            new AccountingColumn("Mã đối tượng", nameof(InvoiceDetailItem.MSTNguoiBan), null),
+            new AccountingColumn("Tên đối tượng", nameof(InvoiceDetailItem.TenNguoiBan), null),
+            new AccountingColumn("Mã số thuế", nameof(InvoiceDetailItem.MSTNguoiBan), null),
+            new AccountingColumn("MST người mua", nameof(InvoiceDetailItem.MSTNguoiMua), null),
+            new AccountingColumn("Tên người mua", nameof(InvoiceDetailItem.TenNguoiMua), null),
+            new AccountingColumn("Tên hàng hóa/dịch vụ", nameof(InvoiceDetailItem.TenSanPham), null),
+            new AccountingColumn("ĐVT", nameof(InvoiceDetailItem.DonViTinh), null),
+            new AccountingColumn("Số lượng", nameof(InvoiceDetailItem.SoLuong), null),
+            new AccountingColumn("Đơn giá", nameof(InvoiceDetailItem.DonGia), null),
+            new AccountingColumn("Thành tiền", nameof(InvoiceDetailItem.ThanhTien), null),
+            new AccountingColumn("Tiền chiết khấu", nameof(InvoiceDetailItem.TienChietKhau), null),
+            new AccountingColumn("Tiền hàng chưa thuế", nameof(InvoiceDetailItem.DoanhSoChuaThue), null),
+            new AccountingColumn("% thuế GTGT", nameof(InvoiceDetailItem.ThueSuat), null),
+            new AccountingColumn("Tiền thuế GTGT", nameof(InvoiceDetailItem.TienThueGTGT), null),
+            new AccountingColumn("Tổng thanh toán", nameof(InvoiceDetailItem.TongTienThanhToan_HD), null),
+            new AccountingColumn("Loại tiền", null, "VND"),
+        };
+
+        private static IReadOnlyList<AccountingColumn> FastColumns() => new[]
+        {
+            new AccountingColumn("Mã giao dịch", nameof(InvoiceDetailItem.LoaiHoaDon), null),
+            new AccountingColumn("Trạng thái HĐ", nameof(InvoiceDetailItem.TrangThaiHD), null),
+            new AccountingColumn("Ngày chứng từ", nameof(InvoiceDetailItem.NgayHD), null),
+            new AccountingColumn("Số chứng từ", nameof(InvoiceDetailItem.SoHD), null),
+            new AccountingColumn("Ký hiệu", nameof(InvoiceDetailItem.KyHieuHD), null),
+            new AccountingColumn("Số hóa đơn", nameof(InvoiceDetailItem.SoHD), null),
+            new AccountingColumn("Ngày hóa đơn", nameof(InvoiceDetailItem.NgayHD), null),
+            new AccountingColumn("Mã khách / MST", nameof(InvoiceDetailItem.MSTNguoiBan), null),
+            new AccountingColumn("Tên khách hàng / NCC", nameof(InvoiceDetailItem.TenNguoiBan), null),
+            new AccountingColumn("MST người mua", nameof(InvoiceDetailItem.MSTNguoiMua), null),
+            new AccountingColumn("Tên người mua", nameof(InvoiceDetailItem.TenNguoiMua), null),
+            new AccountingColumn("Tên vật tư / hàng hóa", nameof(InvoiceDetailItem.TenSanPham), null),
+            new AccountingColumn("Đvt", nameof(InvoiceDetailItem.DonViTinh), null),
+            new AccountingColumn("Số lượng", nameof(InvoiceDetailItem.SoLuong), null),
+            new AccountingColumn("Giá", nameof(InvoiceDetailItem.DonGia), null),
+            new AccountingColumn("Tiền", nameof(InvoiceDetailItem.ThanhTien), null),
+            new AccountingColumn("Chiết khấu", nameof(InvoiceDetailItem.TienChietKhau), null),
+            new AccountingColumn("Tiền trước thuế", nameof(InvoiceDetailItem.DoanhSoChuaThue), null),
+            new AccountingColumn("Thuế suất", nameof(InvoiceDetailItem.ThueSuat), null),
+            new AccountingColumn("Tiền thuế", nameof(InvoiceDetailItem.TienThueGTGT), null),
+            new AccountingColumn("Tổng cộng", nameof(InvoiceDetailItem.TongTienThanhToan_HD), null),
+            new AccountingColumn("Mã ngoại tệ", null, "VND"),
+        };
+
+        private static IReadOnlyList<AccountingColumn> SmartProColumns() => new[]
+        {
+            new AccountingColumn("STT", nameof(InvoiceDetailItem.STT), null),
+            new AccountingColumn("Loại HĐ", nameof(InvoiceDetailItem.LoaiHoaDon), null),
+            new AccountingColumn("Trạng thái HĐ", nameof(InvoiceDetailItem.TrangThaiHD), null),
+            new AccountingColumn("Ngày CT", nameof(InvoiceDetailItem.NgayHD), null),
+            new AccountingColumn("Ký hiệu HĐ", nameof(InvoiceDetailItem.KyHieuHD), null),
+            new AccountingColumn("Số HĐ", nameof(InvoiceDetailItem.SoHD), null),
+            new AccountingColumn("MST đối tác", nameof(InvoiceDetailItem.MSTNguoiBan), null),
+            new AccountingColumn("Tên đối tác", nameof(InvoiceDetailItem.TenNguoiBan), null),
+            new AccountingColumn("MST người mua", nameof(InvoiceDetailItem.MSTNguoiMua), null),
+            new AccountingColumn("Tên người mua", nameof(InvoiceDetailItem.TenNguoiMua), null),
+            new AccountingColumn("Diễn giải / Tên hàng", nameof(InvoiceDetailItem.TenSanPham), null),
+            new AccountingColumn("ĐVT", nameof(InvoiceDetailItem.DonViTinh), null),
+            new AccountingColumn("SL", nameof(InvoiceDetailItem.SoLuong), null),
+            new AccountingColumn("Đơn giá", nameof(InvoiceDetailItem.DonGia), null),
+            new AccountingColumn("Thành tiền", nameof(InvoiceDetailItem.ThanhTien), null),
+            new AccountingColumn("Chiết khấu", nameof(InvoiceDetailItem.TienChietKhau), null),
+            new AccountingColumn("Doanh số chưa thuế", nameof(InvoiceDetailItem.DoanhSoChuaThue), null),
+            new AccountingColumn("Thuế suất (%)", nameof(InvoiceDetailItem.ThueSuat), null),
+            new AccountingColumn("Thuế GTGT", nameof(InvoiceDetailItem.TienThueGTGT), null),
+            new AccountingColumn("Tổng thanh toán", nameof(InvoiceDetailItem.TongTienThanhToan_HD), null),
+            new AccountingColumn("Ghi chú", nameof(InvoiceDetailItem.GhiChuSanPham), null),
+        };
+
+        private static IReadOnlyList<AccountingColumn> ColumnsFor(string name) => name switch
+        {
+            "MISA" => MisaColumns(),
+            "Fast" => FastColumns(),
+            "SmartPro" => SmartProColumns(),
+            _ => GenericColumns(),
+        };
+
+        /// <summary>6 mẫu có sẵn (MISA, Fast, SmartPro có bộ cột riêng; các mẫu khác dùng bộ cột chung), Verified=false.</summary>
         public static IReadOnlyList<AccountingProfile> BuiltIn() =>
-            BuiltInNames.Select(n => new AccountingProfile(n, false, GenericColumns())).ToList();
+            BuiltInNames.Select(n => new AccountingProfile(n, false, ColumnsFor(n))).ToList();
 
         /// <summary>
         /// Mẫu có sẵn, thay bằng file *.json trong thư mục (cùng tên, không phân biệt hoa thường).

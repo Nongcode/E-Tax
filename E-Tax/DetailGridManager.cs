@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.ComponentModel;
 using System.Globalization;
@@ -341,7 +341,7 @@ namespace E_Tax
             _statusLabel.Visible = false;
         }
 
-        private InvoiceDetailItem CreateDetailItem(JsonElement invoice, JsonElement product, SearchResult header)
+        internal static InvoiceDetailItem CreateDetailItem(JsonElement invoice, JsonElement product, SearchResult header)
         {
             string kyHieu = GetString(invoice, "khhdon") ?? header.Ky_hieu_hoa_don;
             int? soHd = GetInt(invoice, "shdon") ?? header.So_hoa_don;

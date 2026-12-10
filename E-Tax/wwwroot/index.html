@@ -87,20 +87,6 @@ input[type="password"]::-ms-clear { display: none !important; }
       <input type="date" id="filter-to" value="2026-12-31">
     </div>
 
-    <!-- Loại HĐ — custom dropdown -->
-    <div class="cdd" id="cdd-loai">
-      <div class="cdd-trigger" onclick="cddToggle('cdd-loai')">
-        <span id="cdd-loai-label">Tất cả</span>
-        <span class="cdd-arrow">▾</span>
-      </div>
-      <div class="cdd-menu">
-        <div class="cdd-item selected" data-val="all" onclick="cddSelect('cdd-loai',this)">Tất cả</div>
-        <div class="cdd-item" data-val="Bán ra" onclick="cddSelect('cdd-loai',this)">Bán ra</div>
-        <div class="cdd-item" data-val="Mua vào" onclick="cddSelect('cdd-loai',this)">Mua vào</div>
-      </div>
-    </div>
-    <input type="hidden" id="filter-loai" value="all">
-
     <!-- Actions -->
     <button class="h-btn primary" id="btn-search">
       <span data-ico="search"></span> Tìm kiếm
@@ -110,6 +96,16 @@ input[type="password"]::-ms-clear { display: none !important; }
     </button>
 
     <div class="h-spacer"></div>
+
+    <!-- Thông báo có bản cập nhật mới -->
+    <button class="h-update hidden" id="btn-update" onclick="openUpdateDialog()" title="Có bản cập nhật mới">
+      <span data-ico="download"></span> <span id="lbl-update">Cập nhật</span>
+    </button>
+
+    <!-- Chuyển giao diện Sáng / Tối -->
+    <button class="h-icon-btn" id="btn-theme" title="Chuyển giao diện Sáng / Tối" onclick="toggleTheme()">
+      <span data-ico="moon" id="ico-theme"></span>
+    </button>
 
     <!-- Menu góc phải -->
     <div class="h-menu-wrap" id="h-menu-wrap">
@@ -141,43 +137,70 @@ input[type="password"]::-ms-clear { display: none !important; }
 
     <!-- KPI bar -->
     <div id="kpi-bar">
-      <div class="kpi-cell green">
-        <span class="kpi-label">Bán ra</span>
-        <span class="kpi-val" id="kpi-ban-tien">0 đ</span>
-        <span class="kpi-sub" id="kpi-ban-sub">0 HĐ</span>
+      <div class="kpi-cell kpi-bought" onclick="setTab('bought')" title="Xem danh sách Mua vào">
+        <div class="kpi-info">
+          <span class="kpi-label">Mua vào</span>
+          <span class="kpi-val" id="kpi-mua-tien">0 đ</span>
+          <span class="kpi-sub" id="kpi-mua-sub">0 HĐ · Thuế 0 đ</span>
+        </div>
+        <span class="kpi-ico"><span data-ico="download"></span></span>
       </div>
-      <div class="kpi-cell">
-        <span class="kpi-label">Mua vào</span>
-        <span class="kpi-val" id="kpi-mua-tien">0 đ</span>
-        <span class="kpi-sub" id="kpi-mua-sub">0 HĐ</span>
+      <div class="kpi-cell kpi-sold" onclick="setTab('sold')" title="Xem danh sách Bán ra">
+        <div class="kpi-info">
+          <span class="kpi-label">Bán ra</span>
+          <span class="kpi-val" id="kpi-ban-tien">0 đ</span>
+          <span class="kpi-sub" id="kpi-ban-sub">0 HĐ · Thuế 0 đ</span>
+        </div>
+        <span class="kpi-ico"><span data-ico="arrow"></span></span>
       </div>
-      <div class="kpi-cell">
-        <span class="kpi-label" id="kpi-vat-label">Thuế GTGT phải nộp</span>
-        <span class="kpi-val" id="kpi-vat">0 đ</span>
-        <span class="kpi-sub" id="kpi-vat-sub">Ra 0 đ − Vào 0 đ</span>
+      <div class="kpi-cell kpi-vat">
+        <div class="kpi-info">
+          <span class="kpi-label" id="kpi-vat-label">Thuế GTGT phải nộp</span>
+          <span class="kpi-val" id="kpi-vat">0 đ</span>
+          <span class="kpi-sub" id="kpi-vat-sub">Ra 0 đ − Vào 0 đ</span>
+        </div>
+        <span class="kpi-ico"><span data-ico="file"></span></span>
       </div>
       <div class="kpi-cell kpi-att" id="kpi-att-cell" onclick="toggleAttention()">
-        <span class="kpi-label">Cần chú ý</span>
-        <span class="kpi-val" id="kpi-att">0 HĐ</span>
-        <span class="kpi-sub" id="kpi-att-sub">Không có</span>
+        <div class="kpi-info">
+          <span class="kpi-label">Cần chú ý</span>
+          <span class="kpi-val" id="kpi-att">0 HĐ</span>
+          <span class="kpi-sub" id="kpi-att-sub">Không có</span>
+        </div>
+        <span class="kpi-ico"><span data-ico="shield"></span></span>
       </div>
     </div>
 
     <!-- Tabs + toolbar -->
     <nav id="tabs">
-      <button class="tab active" data-tab="summary" onclick="setTab('summary')">
-        Tổng hợp <span class="count" id="tab-count-all">0</span>
+      <button class="tab active" data-tab="bought" onclick="setTab('bought')">
+        Mua vào <span class="count" id="tab-count-bought">0</span>
       </button>
       <button class="tab" data-tab="sold" onclick="setTab('sold')">
         Bán ra <span class="count" id="tab-count-sold">0</span>
       </button>
-      <button class="tab" data-tab="bought" onclick="setTab('bought')">
-        Mua vào <span class="count" id="tab-count-bought">0</span>
-      </button>
       <div class="tab-spacer"></div>
-      <button class="toolbar-btn" onclick="doExportExcel()">
-        <span data-ico="list"></span> Xuất Excel
-      </button>
+      <div class="exp-wrap" id="exp-wrap">
+        <button class="toolbar-btn" id="btn-export-menu" onclick="toggleExportMenu(event)">
+          <span data-ico="list"></span> Xuất Excel ▾
+        </button>
+        <div class="exp-menu" id="exp-menu">
+          <button class="exp-item" onclick="doExportExcel()">
+            <span>Danh sách hóa đơn</span><span class="exp-tag">Tổng hợp</span>
+          </button>
+          <div class="exp-sep"></div>
+          <div class="exp-label">Mẫu phần mềm kế toán</div>
+          <button class="exp-item" onclick="doExportAccounting('MISA')">
+            <span>MISA</span><span class="exp-tag">SME / AMIS</span>
+          </button>
+          <button class="exp-item" onclick="doExportAccounting('FAST')">
+            <span>FAST</span><span class="exp-tag">Accounting</span>
+          </button>
+          <button class="exp-item" onclick="doExportAccounting('SmartPro')">
+            <span>SmartPro</span><span class="exp-tag">KTSC</span>
+          </button>
+        </div>
+      </div>
       <button class="toolbar-btn" id="btn-export-all">
         <span data-ico="package"></span> Tải HĐ gốc
       </button>
@@ -315,6 +338,7 @@ input[type="password"]::-ms-clear { display: none !important; }
               <div class="src-menu" id="src-menu">
                 <button class="src-item" data-mode="gdt" onclick="pickSource('gdt')">Tổng cục Thuế</button>
                 <button class="src-item" data-mode="viettel" onclick="pickSource('viettel')">SInvoice (Viettel)</button>
+                <button class="src-item" data-mode="easyinvoice" onclick="pickSource('easyinvoice')">EasyInvoice</button>
               </div>
             </div>
           </div>
@@ -391,8 +415,12 @@ input[type="password"]::-ms-clear { display: none !important; }
     <div class="login-box">
       <div class="login-logo"><span id="login-logo-text">GDT</span></div>
       <div class="login-subtitle" id="login-subtitle">Đăng nhập để đồng bộ hóa đơn từ cổng GDT</div>
+      <div class="login-field" id="portal-url-row" style="display:none">
+        <label>Địa chỉ cổng EasyInvoice</label>
+        <input id="inp-portal-url" type="text" placeholder="https://0109825288.easyinvoice.com.vn" autocomplete="url" onchange="if(state.mode==='easyinvoice') refreshCaptcha()">
+      </div>
       <div class="login-field">
-        <label>Tên đăng nhập (MST)</label>
+        <label id="lbl-user">Tên đăng nhập (MST)</label>
         <input id="inp-user" type="text" placeholder="Nhập mã số thuế" autocomplete="username">
       </div>
       <div class="login-field">

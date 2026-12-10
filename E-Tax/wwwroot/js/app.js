@@ -45,6 +45,18 @@ const SOURCE_COLS = {
     // Nhãn SInvoice dài hơn nhãn cổng thuế
     widths: { khms: 100, ky: 90, so: 100, tennm: 260, tthai: 230, hdgoc: 110 },
   },
+  easyinvoice: {
+    labels: {
+      khms: 'Mẫu hóa đơn', ky: 'Ký hiệu', so: 'Số hóa đơn', ngay: 'Ngày lập',
+      tennm: 'Tên người mua', mstnm: 'MST người mua',
+      chuathue: 'Tiền chưa thuế', thue: 'Tiền thuế', tien: 'Tổng tiền', dvtte: 'Loại tiền',
+      tthai: 'Trạng thái', kqkt: 'KQ CQT',
+    },
+    order: ['chk', 'stt', 'khms', 'ky', 'so', 'ngay', 'tennm', 'mstnm', 'chuathue', 'thue', 'tien', 'tthai', 'kqkt',
+            'dvtte', 'mst', 'ncc', 'ngayky', 'chietkhau', 'hdgoc', 'loai'],
+    hidden: ['mst', 'ncc', 'ngayky', 'chietkhau', 'hdgoc', 'loai', 'dvtte'],
+    widths: { khms: 95, ky: 90, so: 90, tennm: 250, tthai: 170, kqkt: 110 },
+  },
 };
 const colLabel = key => SOURCE_COLS[state.mode]?.labels[key] ?? COL_DEFS.find(c => c.key === key)?.label ?? key;
 
@@ -66,7 +78,7 @@ const state = {
   invoices: [],
   filtered: [],
   selected: new Set(),
-  activeTab: 'summary',
+  activeTab: 'bought',
   detailOpen: false,
   detailInvoice: null,
   sortCol: 'Ngay_lap',
@@ -74,7 +86,7 @@ const state = {
   filters: {},
   colFilters: {},
   loggedIn: false,
-  auth: { gdt: false, viettel: false },   // còn phiên hợp lệ theo từng nguồn
+  auth: { gdt: false, viettel: false, easyinvoice: false },   // còn phiên hợp lệ theo từng nguồn
   lastUsername: '',
   profile: null,      // hồ sơ đang mở
   gdtExpires: null,
@@ -105,15 +117,25 @@ const fmtDate = s => {
   return day && m && y ? `${day}/${m}/${y}` : d;
 };
 
-/* Nhãn trạng thái SInvoice (adjustmentType), giống cột "Trạng thái" trên web SInvoice */
+/* Nhãn trạng thái SInvoice (adjustmentType + adjustedStatus), giống cột "Trạng thái" trên web SInvoice */
 const SINVOICE_STATUS = {
-  '1':  ['green',  '✓', 'Đã phát hành'],
-  '3':  ['blue',   '↻', 'Hóa đơn thay thế'],
-  '5':  ['yellow', '△', 'Hóa đơn điều chỉnh thông tin'],
-  '8':  ['yellow', '△', 'Hóa đơn điều chỉnh nhiều yếu tố'],
-  '9':  ['yellow', '△', 'Hóa đơn điều chỉnh tiền'],
-  '7':  ['slate',  '✕', 'Hóa đơn xóa bỏ'],
-  '11': ['purple', '!', 'Hóa đơn sai sót'],
+  '1':     ['green',  '✓', 'Đã phát hành'],
+  '3':     ['blue',   '↻', 'Hóa đơn thay thế'],
+  '5':     ['yellow', '△', 'Hóa đơn điều chỉnh thông tin'],
+  '8':     ['yellow', '△', 'Hóa đơn điều chỉnh nhiều yếu tố'],
+  '9':     ['yellow', '△', 'Hóa đơn điều chỉnh tiền'],
+  '7':     ['slate',  '✕', 'Hóa đơn xóa bỏ'],
+  '11':    ['purple', '!', 'Hóa đơn sai sót'],
+  'adj:1':    ['teal',   '△', 'Bị điều chỉnh thông tin'],
+  'adj:2':    ['teal',   '△', 'Bị điều chỉnh tiền'],
+  'adj:3':    ['purple', '↻', 'Bị thay thế'],
+  'easy:1':   ['green',  '✓', 'Đã phát hành'],
+  'easy:tt':  ['blue',   '↻', 'Đã phát hành (TT)'],
+  'easy:dc':  ['yellow', '△', 'Đã phát hành (ĐC)'],
+  'easy:btt': ['purple', '↻', 'Bị thay thế'],
+  'easy:bdc': ['teal',   '△', 'Bị điều chỉnh'],
+  'easy:huy': ['slate',  '✕', 'Đã hủy'],
+  'easy:khl': ['warn',   '!', 'CQT không hợp lệ'],
 };
 
 function statusBadge(inv) {
@@ -147,6 +169,7 @@ function attentionOf(list) {
   for (const inv of list) {
     const s = inv.Trang_thai_hoa_don;
     if (inv.Ma_dieu_chinh_nguon === '11') add(inv, 'Hóa đơn sai sót');
+    else if (inv.Ma_dieu_chinh_nguon === 'easy:khl') add(inv, 'CQT không hợp lệ');
     else if (s === 4) add(inv, 'Bị thay thế');
     else if (s === 5) add(inv, 'Bị điều chỉnh');
     else if (s === 6) add(inv, 'Đã hủy');
@@ -156,8 +179,8 @@ function attentionOf(list) {
 }
 
 function updateKpi() {
-  // Bật lọc "cần chú ý" không làm đổi số tiền/thuế của kỳ
-  const base = state.filters.attention && state.kpiBase ? state.kpiBase : state.filtered;
+  // 4 ô KPI luôn cố định theo toàn bộ kết quả tìm kiếm/đồng bộ của kỳ (không đổi khi chuyển tab hoặc lọc cột)
+  const base   = state.invoices || [];
   const sold   = base.filter(i => i.Loai_hoa_don === 'Bán ra');
   const bought = base.filter(i => i.Loai_hoa_don === 'Mua vào');
   const sum = (arr, f) => arr.filter(isTaxable).reduce((s, i) => s + (f(i) || 0), 0);
@@ -173,7 +196,7 @@ function updateKpi() {
   $('kpi-vat').textContent       = fmt(Math.abs(vat));
   $('kpi-vat-sub').textContent   = `Ra ${fmt(taxOut)} − Vào ${fmt(taxIn)}`;
 
-  const att = state.attention || new Map();
+  const att = attentionOf(base);
   const reasons = [...att.values()];
   const n = (re) => reasons.filter(r => re.test(r)).length;
   const parts = [];
@@ -355,25 +378,22 @@ function colMatches(inv, key, q, d) {
 
 function applyFilters() {
   const f = state.filters;
+  const tabLoai = state.activeTab === 'sold' ? 'Bán ra' : 'Mua vào';
   const active = Object.entries(state.colFilters).map(([k, q]) => [k, normText(q), digitsOf(q)]).filter(([, q]) => q);
   state.filtered = state.invoices.filter(inv => {
-    if (f.loai && f.loai !== 'all' && inv.Loai_hoa_don !== f.loai) return false;
+    if (inv.Loai_hoa_don !== tabLoai) return false;
     return active.every(([k, q, d]) => colMatches(inv, k, q, d));
   });
-  // Tính trên tập đã lọc (trước lọc "cần chú ý") để nhóm mua vào cùng người bán/ngày không bị cắt
-  state.attention = attentionOf(state.filtered);
-  state.kpiBase = state.filtered;
+  state.attention = attentionOf(state.invoices);
   if (f.attention) state.filtered = state.filtered.filter(inv => state.attention.has(inv.id));
   renderTable();
 }
 
-/* ── Tab filter (summary = all, sold, bought) ── */
+/* ── Tab filter (bought = Mua vào, sold = Bán ra) ── */
 function setTab(tab) {
+  if (tab !== 'sold' && tab !== 'bought') tab = 'bought';
   state.activeTab = tab;
   document.querySelectorAll('.tab').forEach(t => t.classList.toggle('active', t.dataset.tab === tab));
-  if (tab === 'sold')   { state.filters.loai = 'Bán ra'; }
-  else if (tab === 'bought') { state.filters.loai = 'Mua vào'; }
-  else { state.filters.loai = null; }
   applyFilters();
 }
 
@@ -413,18 +433,19 @@ function doSearch() {
 
   const from = $('filter-from')?.value || '';
   const to   = $('filter-to')?.value   || '';
-  const loai = $('filter-loai')?.value || 'all';
 
-  bridge.send('queryLocal', { from, to, loai, mode: state.mode });
+  bridge.send('queryLocal', { from, to, loai: 'all', mode: state.mode });
 }
 
-/* ── Sync từ server (GDT hoặc Viettel) ── */
+/* ── Sync từ server (GDT, SInvoice hoặc EasyInvoice) ── */
 function doSyncGdt() {
   const from = $('filter-from')?.value || '';
   const to   = $('filter-to')?.value   || '';
   const loai = $('filter-loai')?.value || 'all';
   if (state.mode === 'viettel') {
     bridge.send('vinSearch', { from, to });
+  } else if (state.mode === 'easyinvoice') {
+    bridge.send('easySearch', { from, to });
   } else {
     bridge.send('search', { from, to, loai });
   }
@@ -480,10 +501,10 @@ function startSyncPanel(sourceName, from, to) {
   $('sp-close').classList.add('hidden');
   $('sp-warn').classList.add('hidden');
   $('sp-changes').classList.add('hidden');
-  const viettel = state.mode === 'viettel';
+  const soldOnly = state.mode === 'viettel' || state.mode === 'easyinvoice';
   renderSyncReport({
     source: sourceName, range: `${from} – ${to}`, phase: 'start',
-    sold: { got: 0 }, bought: { got: 0, skipped: viettel }, files: { got: 0 },
+    sold: { got: 0 }, bought: { got: 0, skipped: soldOnly }, files: { got: 0 },
   });
 }
 
@@ -607,8 +628,7 @@ bridge.on('searchResult', ({ invoices, total, error, sync }) => {
 function updateTabCounts() {
   const sold   = state.invoices.filter(i => i.Loai_hoa_don === 'Bán ra').length;
   const bought = state.invoices.filter(i => i.Loai_hoa_don === 'Mua vào').length;
-  $('tab-count-all').textContent   = state.invoices.length;
-  $('tab-count-sold').textContent  = sold;
+  $('tab-count-sold').textContent   = sold;
   $('tab-count-bought').textContent = bought;
 }
 
@@ -675,6 +695,33 @@ bridge.on('vinLoginResult', ({ ok, error, companyName, taxCode }) => {
 bridge.on('vinLoggedOut', () => {
   state.auth.viettel = false;
   if (state.mode === 'viettel') state.loggedIn = false;
+});
+
+bridge.on('easyCaptchaLoaded', ({ ok, img, error }) => {
+  const inp = $('inp-captcha');
+  if (inp) inp.placeholder = 'Nhập mã xác thực';
+  if (ok && img) {
+    $('captcha-img').innerHTML = `<img src="${img}" alt="captcha" style="height:34px;display:block;object-fit:contain">`;
+  } else {
+    $('captcha-img').innerHTML = `<span style="font-size:11px;color:#b45309;padding:0 6px">Lỗi tải mã</span>`;
+    if (error) $('login-err').textContent = error;
+  }
+});
+
+bridge.on('easyLoginResult', ({ ok, error, companyName, taxCode }) => {
+  $('btn-login').disabled = false;
+  $('btn-login').textContent = 'Đăng nhập';
+  if (ok) {
+    state.auth.easyinvoice = true;
+    state.loggedIn = true;
+    if (pendingCreds) sessionCreds[pendingCreds.key] = { username: pendingCreds.username, password: pendingCreds.password, url: pendingCreds.url };
+    closeLogin();
+    toast(`Đã đăng nhập EasyInvoice: ${companyName || taxCode}`, 'success');
+    showSyncConfirm('EasyInvoice');
+  } else {
+    $('login-err').textContent = error || 'Đăng nhập EasyInvoice thất bại';
+    refreshCaptcha();
+  }
 });
 
 /* ── Hồ sơ ── */
@@ -806,7 +853,7 @@ document.addEventListener('keydown', e => {
 
 bridge.on('profileOpened', ({ profile, gdtLoggedIn, expires }) => {
   state.profile = profile;
-  state.auth = { gdt: !!gdtLoggedIn, viettel: false };
+  state.auth = { gdt: !!gdtLoggedIn, viettel: false, easyinvoice: false };
   state.username = profile.gdtTaxCode || '';
   state.lastUsername = profile.gdtTaxCode || '';
   state.gdtExpires = expires || null;
@@ -826,7 +873,9 @@ bridge.on('profileUpdated', ({ profile }) => {
 function updateProfileHeader() {
   const p = state.profile;
   $('h-profile-name').textContent = p?.name || 'Hồ sơ';
-  const mst = state.mode === 'viettel' ? p?.vinTaxCode : p?.gdtTaxCode;
+  const mst = state.mode === 'viettel' ? p?.vinTaxCode
+            : state.mode === 'easyinvoice' ? p?.easyTaxCode
+            : p?.gdtTaxCode;
   const parts = [mst || 'Chưa gắn tài khoản'];
   if (state.mode === 'gdt' && state.auth.gdt && state.gdtExpires) parts.push(`phiên đến ${state.gdtExpires}`);
   $('h-menu-info').textContent = parts.join(' · ');
@@ -870,6 +919,30 @@ bridge.on('notify', ({ msg, type }) => {
   setTimeout(() => { el.classList.remove('show'); setTimeout(() => el.remove(), 300); }, 3000);
 });
 
+bridge.on('updateAvailable', ({ current, latest, notes }) => {
+  state.availableUpdate = { current, latest, notes };
+  const btn = $('btn-update');
+  const lbl = $('lbl-update');
+  if (lbl) lbl.textContent = `Có bản ${latest}`;
+  if (btn) {
+    btn.title = `Có bản mới ${latest} (đang dùng ${current}) — bấm để xem hoặc cập nhật`;
+    btn.classList.remove('hidden');
+  }
+  toast(`Có bản mới ${latest} — bấm "Có bản ${latest}" trên thanh trên nếu muốn cập nhật.`, 'success');
+});
+
+function openUpdateDialog() {
+  const upd = state.availableUpdate;
+  if (!upd) { checkUpdate(); return; }
+  ['upd-notes', 'upd-bar'].forEach(id => $(id).classList.add('hidden'));
+  $('upd-close').classList.remove('hidden');
+  $('upd-msg').innerHTML = `Có bản mới <b>${escHtml(upd.latest)}</b> (đang dùng ${escHtml(upd.current)}).<br>App sẽ tự đóng, cài bản mới rồi mở lại. Dữ liệu trên máy được giữ nguyên.`;
+  const text = (upd.notes || '').replace(/sha-?256[:\s=]+[0-9a-f]{64}/ig, '').trim();
+  if (text) { $('upd-notes').textContent = text; $('upd-notes').classList.remove('hidden'); }
+  $('upd-install').classList.remove('hidden');
+  $('update-overlay').classList.remove('hidden');
+}
+
 // Chỉ giữ trong bộ nhớ: tắt app là mất, không ghi xuống ổ đĩa. Khóa theo hồ sơ + nguồn.
 const sessionCreds = {};
 const credsKey = (mode = state.mode) => `${state.profile?.id || ''}:${mode}`;
@@ -883,9 +956,12 @@ function rememberCreds() {
 function doLogin() {
   const username = $('inp-user').value.trim();
   const password = $('inp-pass').value;
-  pendingCreds = { key: credsKey(), username, password };
+  const portalUrl = $('inp-portal-url')?.value.trim() || '';
+  pendingCreds = { key: credsKey(), username, password, url: portalUrl };
   const captcha  = $('inp-captcha').value.trim();
   if (!username || !password) { $('login-err').textContent = 'Vui lòng nhập đầy đủ'; return; }
+  if (state.mode === 'easyinvoice' && !portalUrl) { $('login-err').textContent = 'Vui lòng nhập địa chỉ cổng EasyInvoice'; return; }
+  if (state.mode === 'easyinvoice' && !captcha) { $('login-err').textContent = 'Vui lòng nhập mã xác thực'; return; }
 
   // Hồ sơ đã gắn MST khác → hỏi trước khi chuyển (dữ liệu cũ vẫn trên máy)
   const bound = state.mode === 'gdt' ? state.profile?.gdtTaxCode : null;
@@ -900,6 +976,8 @@ function doLogin() {
   $('btn-login').textContent = 'Đang đăng nhập...';
   if (state.mode === 'viettel') {
     bridge.send('vinLogin', { username, password });
+  } else if (state.mode === 'easyinvoice') {
+    bridge.send('easyLogin', { url: portalUrl, username, password, captcha });
   } else {
     const remember = $('chk-remember')?.checked ?? false;
     bridge.send('login', { username, password, captcha, captchaKey: window._captchaKey, remember });
@@ -912,6 +990,16 @@ function refreshCaptcha() {
   // Mã cũ không dùng được với ảnh mới → xóa, chờ mã mới tự điền
   const inp = $('inp-captcha');
   if (inp) { inp.value = ''; inp.placeholder = 'Đang tải mã…'; inp.classList.remove('auto-filled'); }
+  if (state.mode === 'easyinvoice') {
+    const url = $('inp-portal-url')?.value.trim() || '';
+    if (!url) {
+      $('captcha-img').innerHTML = '<span style="font-size:11px;color:var(--text-muted);padding:0 6px">Nhập URL cổng</span>';
+      return;
+    }
+    $('captcha-img').innerHTML = CAPTCHA_LOADING;
+    bridge.send('easyCaptcha', { url });
+    return;
+  }
   $('captcha-img').innerHTML = CAPTCHA_LOADING;
   bridge.send('loadCaptcha', {});
 }
@@ -926,11 +1014,44 @@ function toast(msg, type = '') {
 }
 
 /* ── Action buttons ── */
+function toggleExportMenu(e) {
+  e?.stopPropagation();
+  $('exp-menu')?.classList.toggle('open');
+}
+
+function closeExportMenu() {
+  $('exp-menu')?.classList.remove('open');
+}
+
 // Không chọn dòng nào thì xuất toàn bộ danh sách đang lọc
 function doExportExcel() {
+  closeExportMenu();
   const ids = state.selected.size ? [...state.selected] : state.filtered.map(i => i.id);
   if (!ids.length) { toast('Không có hóa đơn nào để xuất', 'error'); return; }
   bridge.send('exportExcel', { ids });
+}
+
+function doExportAccounting(profile) {
+  closeExportMenu();
+  const ids = state.selected.size ? [...state.selected] : state.filtered.map(i => i.id);
+  if (!ids.length) { toast('Không có hóa đơn nào để xuất', 'error'); return; }
+  bridge.send('exportAccounting', { ids, profile });
+}
+
+/* ── Theme Sáng / Tối ── */
+function applyTheme(theme) {
+  const dark = theme === 'dark';
+  document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  const el = $('ico-theme');
+  if (el && typeof ico !== 'undefined') el.innerHTML = dark ? ico.sun : ico.moon;
+  const btn = $('btn-theme');
+  if (btn) btn.title = dark ? 'Chuyển sang giao diện Sáng' : 'Chuyển sang giao diện Tối';
+}
+
+function toggleTheme() {
+  const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+  localStorage.setItem('etax-theme', next);
+  applyTheme(next);
 }
 
 // doSync được định nghĩa ở phần Login flow bên dưới
@@ -998,7 +1119,7 @@ function setupSplitter() {
 // Còn phiên thì đi thẳng tới xác nhận đồng bộ; hết phiên mới hỏi đăng nhập
 function doSync() {
   if (state.auth[state.mode]) {
-    showSyncConfirm(state.mode === 'gdt' ? 'Tổng cục Thuế' : 'SInvoice (Viettel)');
+    showSyncConfirm(SOURCE_LABELS[state.mode] || state.mode);
     return;
   }
   openLogin();
@@ -1007,26 +1128,45 @@ function doSync() {
 function openLogin() {
   $('login-overlay').classList.remove('hidden');
   // Update login UI theo mode
-  const isgdt = state.mode === 'gdt';
-  $('login-logo-text').textContent = isgdt ? 'GDT' : 'SInvoice';
+  const isgdt  = state.mode === 'gdt';
+  const iseasy = state.mode === 'easyinvoice';
+  $('login-logo-text').textContent = isgdt ? 'GDT' : iseasy ? 'EasyInvoice' : 'SInvoice';
   $('login-subtitle').textContent  = isgdt
     ? 'Đăng nhập cổng Tổng cục Thuế (GDT)'
-    : 'Đăng nhập hệ thống SInvoice (Viettel)';
+    : iseasy
+      ? 'Đăng nhập cổng EasyInvoice (SoftDreams)'
+      : 'Đăng nhập hệ thống SInvoice (Viettel)';
+  const lblUser = $('lbl-user');
+  if (lblUser) lblUser.textContent = isgdt ? 'Tên đăng nhập (MST)' : 'Tên đăng nhập';
+  $('inp-user').placeholder = isgdt ? 'Nhập mã số thuế' : iseasy ? 'admin' : 'Nhập tài khoản SInvoice';
+
+  const urlRow = $('portal-url-row');
+  if (urlRow) urlRow.style.display = iseasy ? '' : 'none';
+
+  const saved = sessionCreds[credsKey()];
+  if (iseasy && $('inp-portal-url')) {
+    const fallbackUrl = state.profile?.easyPortalUrl
+      || saved?.url
+      || (state.profile?.gdtTaxCode ? `https://${state.profile.gdtTaxCode}.easyinvoice.com.vn` : '');
+    $('inp-portal-url').value = fallbackUrl;
+  }
+
   const captchaRow = document.getElementById('captcha-row');
-  if (captchaRow) captchaRow.style.display = isgdt ? '' : 'none';
-  if (isgdt) refreshCaptcha();
+  if (captchaRow) captchaRow.style.display = (isgdt || iseasy) ? '' : 'none';
+  if (isgdt || iseasy) refreshCaptcha();
 
   const rememberRow = $('remember-row');
   if (rememberRow) rememberRow.style.display = isgdt ? '' : 'none';
 
-  const saved = sessionCreds[credsKey()];
   const user = saved?.username || (isgdt ? state.lastUsername : '');
   $('inp-user').value = user;
   $('inp-pass').value = saved?.password || '';
   $('inp-captcha').value = '';
   $('login-err').textContent = '';
-  const focusEl = saved ? (isgdt ? $('inp-captcha') : $('btn-login'))
-                        : (user ? $('inp-pass') : $('inp-user'));
+  const focusEl = iseasy && !$('inp-portal-url')?.value
+    ? $('inp-portal-url')
+    : saved ? ((isgdt || iseasy) ? $('inp-captcha') : $('btn-login'))
+            : (user ? $('inp-pass') : $('inp-user'));
   setTimeout(() => focusEl?.focus(), 50);
 }
 
@@ -1103,7 +1243,7 @@ function confirmSync() {
   if (syncBtn) { syncBtn.disabled = true; syncBtn.innerHTML = '<span class="spinner"></span> Đồng bộ...'; }
   $('status-dot').className = 'status-dot busy';
   state.syncing = true;
-  startSyncPanel(state.mode === 'viettel' ? 'SInvoice' : 'Tổng cục Thuế', fmtDay(from), fmtDay(to));
+  startSyncPanel(SOURCE_LABELS[state.mode] || state.mode, fmtDay(from), fmtDay(to));
   doSyncGdt();
 }
 
@@ -1138,7 +1278,7 @@ document.addEventListener('click', e => {
 });
 
 /* ── Nguồn dữ liệu (chip góc dưới phải) ── */
-const SOURCE_LABELS = { gdt: 'Tổng cục Thuế', viettel: 'SInvoice' };
+const SOURCE_LABELS = { gdt: 'Tổng cục Thuế', viettel: 'SInvoice', easyinvoice: 'EasyInvoice' };
 
 function toggleSrcMenu() {
   document.getElementById('src-menu').classList.toggle('open');
@@ -1162,6 +1302,10 @@ function applyModeUI(mode) {
     root.style.setProperty('--accent',       '#e53030');
     root.style.setProperty('--accent-hover', '#c62222');
     root.style.setProperty('--accent-light', 'rgba(229,48,48,.12)');
+  } else if (mode === 'easyinvoice') {
+    root.style.setProperty('--accent',       '#0284c7');
+    root.style.setProperty('--accent-hover', '#0369a1');
+    root.style.setProperty('--accent-light', 'rgba(2,132,199,.12)');
   } else {
     root.style.setProperty('--accent',       '#3b82f6');
     root.style.setProperty('--accent-hover', '#2563eb');
@@ -1175,10 +1319,11 @@ function applyModeUI(mode) {
   $('hmi-logout')?.classList.toggle('hidden', !state.auth.gdt);
   updateProfileHeader();
 
-  // Viettel chỉ có Bán ra
+  // SInvoice & EasyInvoice chỉ có Bán ra
+  const soldOnly = mode === 'viettel' || mode === 'easyinvoice';
   const tabBought = document.querySelector('[data-tab="bought"]');
-  if (tabBought) tabBought.style.display = mode === 'viettel' ? 'none' : '';
-  if (mode === 'viettel' && state.activeTab === 'bought') setTab('summary');
+  if (tabBought) tabBought.style.display = soldOnly ? 'none' : '';
+  if (soldOnly && state.activeTab === 'bought') setTab('sold');
 }
 
 /** Đổi nguồn trong hồ sơ đang mở: cập nhật giao diện rồi nạp kho của nguồn đó. */
@@ -1432,8 +1577,13 @@ function setupColResize() {
   });
 }
 
+document.addEventListener('click', e => {
+  if (!e.target.closest('#exp-wrap')) closeExportMenu();
+});
+
 /* ── Init ── */
 document.addEventListener('DOMContentLoaded', () => {
+  applyTheme(localStorage.getItem('etax-theme') || 'light');
   renderHeader();
   setupSplitter();
   buildKySoMenu();   // init dropdown số kỳ

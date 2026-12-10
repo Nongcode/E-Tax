@@ -47,6 +47,42 @@
   --scrollbar-w:    6px;
 }
 
+[data-theme="dark"] {
+  --bg-header:      #090d24;
+  --h-border:       #1e293b;
+  --h-border-light: #334155;
+
+  --bg-dark:        #0f172a;
+  --bg-panel:       #1e293b;
+  --bg-surface:     #162032;
+  --bg-row-hover:   #243247;
+  --bg-row-sel:     #1e3a5f;
+  --bg-input:       #0f172a;
+  --bg-tag-green:   rgba(34,197,94,.16);
+  --bg-tag-warn:    rgba(245,158,11,.18);
+  --bg-tag-yellow:  rgba(234,179,8,.18);
+  --bg-tag-blue:    rgba(59,130,246,.20);
+
+  --border:         #293548;
+  --border-light:   #38465c;
+
+  --text:           #f1f5f9;
+  --text-muted:     #94a3b8;
+  --text-dim:       #64748b;
+  --text-accent:    #60a5fa;
+  --text-green:     #4ade80;
+  --text-warn:      #fbbf24;
+  --text-yellow:    #facc15;
+
+  --accent:         #3b82f6;
+  --accent-hover:   #60a5fa;
+  --accent-light:   rgba(59,130,246,.22);
+}
+
+[data-theme="dark"] ::-webkit-scrollbar-track { background: #0f172a; }
+[data-theme="dark"] ::-webkit-scrollbar-thumb { background: #334155; }
+[data-theme="dark"] ::-webkit-scrollbar-thumb:hover { background: #475569; }
+
 *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
 
 /* Icon spans: inline-flex để SVG căn giữa với text trong mọi button */

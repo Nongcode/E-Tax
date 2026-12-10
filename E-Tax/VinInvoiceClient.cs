@@ -1,4 +1,4 @@
-﻿using System.Net;
+using System.Net;
 using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -32,6 +32,10 @@ namespace E_Tax
         [JsonPropertyName("adjustmentType")]
         [JsonConverter(typeof(FlexibleStringConverter))]
         public string? AdjustmentType { get; init; }
+
+        /// <summary>Trạng thái bị xử lý của HĐ gốc: 0 bình thường · 1 bị điều chỉnh thông tin · 2 bị điều chỉnh tiền · 3 bị thay thế.</summary>
+        [JsonPropertyName("adjustedStatus")]
+        public int? AdjustedStatus { get; init; }
 
         [JsonPropertyName("originalInvoiceNo")]
         public string? OriginalInvoiceNo { get; init; }
@@ -305,11 +309,20 @@ namespace E_Tax
                 Don_vi_tien_te = v.CurrencyCode ?? "VND",
                 Loai_hoa_don = "Bán ra",
                 Mau_hoa_don = v.TemplateCode,
-                Ma_dieu_chinh_nguon = v.AdjustmentType ?? "1",
-                Trang_thai_hoa_don = CommonStatus(v.AdjustmentType),
+                Ma_dieu_chinh_nguon = StatusCode(v.AdjustmentType, v.AdjustedStatus),
+                Trang_thai_hoa_don = CommonStatus(v.AdjustmentType, v.AdjustedStatus),
                 Hoa_don_lien_quan = v.OriginalInvoiceNo,
             };
         }
+
+        /// <summary>Mã trạng thái nguồn SInvoice: ưu tiên adjustedStatus (HĐ gốc bị thay thế/điều chỉnh) trước adjustmentType.</summary>
+        public static string StatusCode(string? adjustmentType, int? adjustedStatus) => adjustedStatus switch
+        {
+            1 => "adj:1",
+            2 => "adj:2",
+            3 => "adj:3",
+            _ => string.IsNullOrEmpty(adjustmentType) ? "1" : adjustmentType,
+        };
 
         /// <summary>Nhãn trạng thái đúng như cột "Trạng thái" trên trang SInvoice.</summary>
         public static string AdjustmentLabel(string? adjustmentType) => adjustmentType switch
@@ -321,17 +334,25 @@ namespace E_Tax
             "8" => "Hóa đơn điều chỉnh nhiều yếu tố",
             "9" => "Hóa đơn điều chỉnh tiền",
             "11" => "Hóa đơn sai sót",
+            "adj:1" => "Bị điều chỉnh thông tin",
+            "adj:2" => "Bị điều chỉnh tiền",
+            "adj:3" => "Bị thay thế",
             _ => "Loại " + adjustmentType,
         };
 
         /// <summary>Quy về mã trạng thái chung của app (như "tthai" của cổng thuế) để so sánh, KPI, lọc dùng chung.</summary>
-        private static int? CommonStatus(string? adjustmentType) => adjustmentType switch
+        private static int? CommonStatus(string? adjustmentType, int? adjustedStatus) => adjustedStatus switch
         {
-            null or "" or "1" => 1,
-            "3" => 2,
-            "5" or "8" or "9" => 3,
-            "7" => 6,
-            _ => null,
+            1 or 2 => 5, // Bị điều chỉnh
+            3 => 4,      // Bị thay thế
+            _ => adjustmentType switch
+            {
+                null or "" or "1" => 1,
+                "3" => 2,
+                "5" or "8" or "9" => 3,
+                "7" => 6,
+                _ => null,
+            }
         };
 
         /// <summary>

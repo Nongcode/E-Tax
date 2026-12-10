@@ -7,10 +7,12 @@ namespace E_Tax
     {
         public string Id { get; set; } = "";
         public string Name { get; set; } = "";
-        /// <summary>"gdt" hoặc "viettel".</summary>
+        /// <summary>"gdt", "viettel" hoặc "easyinvoice".</summary>
         public string Source { get; set; } = ProfileStore.SourceGdt;
         public string? GdtTaxCode { get; set; }
         public string? VinTaxCode { get; set; }
+        public string? EasyTaxCode { get; set; }
+        public string? EasyPortalUrl { get; set; }
         public DateTime? LastSyncUtc { get; set; }
     }
 
@@ -22,6 +24,7 @@ namespace E_Tax
     {
         public const string SourceGdt = "gdt";
         public const string SourceViettel = "viettel";
+        public const string SourceEasy = "easyinvoice";
         public const int MaxNameLength = 80;
 
         public static string DefaultPath { get; } =
@@ -107,11 +110,15 @@ namespace E_Tax
             Update(id, p =>
             {
                 if (source == SourceGdt) p.GdtTaxCode = taxCode;
+                else if (source == SourceEasy) p.EasyTaxCode = taxCode;
                 else p.VinTaxCode = taxCode;
                 p.Source = source;
                 p.LastSyncUtc = _utcNow();
             });
         }
+
+        public void SetEasyPortalUrl(string id, string url) =>
+            Update(id, p => p.EasyPortalUrl = url);
 
         public void SetSource(string id, string source)
         {
@@ -165,7 +172,7 @@ namespace E_Tax
 
         private static void CheckSource(string source)
         {
-            if (source != SourceGdt && source != SourceViettel)
+            if (source != SourceGdt && source != SourceViettel && source != SourceEasy)
                 throw new ArgumentException("Nguồn dữ liệu không hợp lệ: " + source, nameof(source));
         }
 
